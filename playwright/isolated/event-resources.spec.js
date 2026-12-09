@@ -4,6 +4,8 @@ import process from 'node:process';
 import { expect, test } from '@playwright/test';
 import { Redis } from 'ioredis';
 
+import { clubCivilTime } from '../../packages/shared/src/clubTime.js';
+
 if (
   process.env.DATABASE_URL !==
     'postgresql://equime_test:local_test_only@127.0.0.1:55432/equime_test' ||
@@ -89,11 +91,7 @@ async function login(page, user) {
   expect((await response).status()).toBe(200);
   await expect(page).toHaveURL(user.role === 'admin' ? /\/admin$/ : /\/moniteur$/);
 }
-const localInput = (page, value) =>
-  page.evaluate((iso) => {
-    const date = new Date(iso);
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  }, new Date(value).toISOString());
+const localInput = (instant) => new Date(clubCivilTime(instant)).toISOString().slice(0, 16);
 
 test('le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture', async ({
   page,
@@ -105,10 +103,8 @@ test('le stage refuse une ressource occupée puis son moniteur reçoit et consul
   await page.getByLabel('Moniteur responsable', { exact: true }).selectOption(fixture.users[1].id);
   await page.getByLabel('Espace réservé', { exact: true }).selectOption(fixture.space.id);
   await page.getByLabel('Capacité', { exact: true }).fill('6');
-  await page
-    .getByLabel('Début', { exact: true })
-    .fill(await localInput(page, fixture.course.startAt));
-  await page.getByLabel('Fin', { exact: true }).fill(await localInput(page, fixture.course.endAt));
+  await page.getByLabel('Début', { exact: true }).fill(localInput(fixture.course.startAt));
+  await page.getByLabel('Fin', { exact: true }).fill(localInput(fixture.course.endAt));
   const post = () =>
     page.waitForResponse(
       (res) => res.url().endsWith('/api/v1/events') && res.request().method() === 'POST'
@@ -118,12 +114,10 @@ test('le stage refuse une ressource occupée puis son moniteur reçoit et consul
   expect((await response).status()).toBe(409);
   await expect(page.getByRole('alert')).toContainText('déjà réservé par un cours');
   await expect(page.getByLabel('Titre', { exact: true })).toHaveValue(title);
-  await page
-    .getByLabel('Début', { exact: true })
-    .fill(await localInput(page, fixture.course.endAt));
+  await page.getByLabel('Début', { exact: true }).fill(localInput(fixture.course.endAt));
   await page
     .getByLabel('Fin', { exact: true })
-    .fill(await localInput(page, new Date(fixture.course.endAt.getTime() + 3600000)));
+    .fill(localInput(new Date(fixture.course.endAt.getTime() + 3600000)));
   response = post();
   await page.getByRole('button', { name: 'Créer', exact: true }).click();
   const created = await response;
