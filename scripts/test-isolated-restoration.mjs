@@ -126,6 +126,7 @@ let failure;
 const cleanupErrors = [];
 try {
   const rcloneMount = `type=bind,source=${posix(directory)},target=/fixture`;
+  const rcloneUser = process.getuid ? `${process.getuid()}:${process.getgid()}` : '0:0';
   const rclone = (args, options) =>
     docker(
       [
@@ -137,6 +138,8 @@ try {
         '--network',
         'none',
         '--read-only',
+        '--user',
+        rcloneUser,
         '--mount',
         rcloneMount,
         rcloneImage,
@@ -416,7 +419,7 @@ rclone() {
   if [ "$(command docker inspect --format '{{.State.Health.Status}}' "$FIXTURE_FILES_CONTAINER")" != healthy ]; then
     echo 'Copie rclone avant rétablissement de l’API.' >&2; return 99
   fi
-  command docker run --rm --pull never --network none --read-only --mount "$FIXTURE_RCLONE_MOUNT" "$FIXTURE_RCLONE_IMAGE" --config /fixture/rclone.conf copyto --immutable "/fixture/drain-backups/$name" "$4" || return $?
+  command docker run --rm --pull never --network none --read-only --user "$FIXTURE_RCLONE_USER" --mount "$FIXTURE_RCLONE_MOUNT" "$FIXTURE_RCLONE_IMAGE" --config /fixture/rclone.conf copyto --immutable "/fixture/drain-backups/$name" "$4" || return $?
   printf '%s\\n' "$name" >> "$FIXTURE_RCLONE_COPIES"
 }
 export -f docker tar rclone
@@ -490,6 +493,7 @@ fi
       FIXTURE_OBSERVED_FILES: posix(join(directory, 'observed-files')),
       FIXTURE_RCLONE_REMOTE: withCryptCopy ? 'fixture-crypt:' : '',
       FIXTURE_RCLONE_MOUNT: rcloneMount,
+      FIXTURE_RCLONE_USER: rcloneUser,
       FIXTURE_RCLONE_IMAGE: rcloneImage,
       FIXTURE_RCLONE_COPIES: posix(join(directory, 'rclone-copies')),
     },
