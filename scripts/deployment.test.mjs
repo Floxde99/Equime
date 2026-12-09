@@ -38,9 +38,10 @@ async function scenario({
   const directory = await mkdtemp(join(tmpdir(), 'equime-deploy-test-'));
   try {
     await mkdir(join(directory, 'scripts'));
-    for (const name of ['prepare-deployment.sh', 'deploy-vps.sh'])
+    for (const name of ['prepare-deployment.sh', 'deploy-vps.sh', 'provision-preprod-db.sh'])
       await writeFile(join(directory, 'scripts', name), await readFile(join(sources, name)));
-    for (const name of ['.env.preprod', '.env.prod']) await writeFile(join(directory, name), '');
+    await writeFile(join(directory, '.env.preprod'), 'DATABASE_APP_URL=fixture\n');
+    await writeFile(join(directory, '.env.prod'), '');
     await writeFile(join(directory, 'head'), head);
     await writeFile(join(directory, 'calls'), '');
     await writeFile(
@@ -191,6 +192,7 @@ test('les scripts Bash passent le contrôle de syntaxe', () => {
   for (const script of [
     'prepare-deployment.sh',
     'deploy-vps.sh',
+    'provision-preprod-db.sh',
     'backup-instance.sh',
     'restore-check.sh',
     'backup-files.sh',

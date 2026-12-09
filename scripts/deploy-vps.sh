@@ -44,6 +44,10 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+if [ "$ENVIRONMENT" = preprod ]; then
+  bash scripts/provision-preprod-db.sh
+fi
+
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet
 
 echo "▸ Déploiement $ENVIRONMENT — $(git rev-parse --short HEAD) ($(git log -1 --format=%s))"
