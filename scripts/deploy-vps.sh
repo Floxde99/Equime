@@ -79,13 +79,9 @@ docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
 
 echo "▸ Vérification de santé"
 for attempt in $(seq 1 45); do
-  if curl -fsS --max-time 5 "$HEALTH_URL" > /dev/null 2>&1; then
-    echo "  API en ligne après ${attempt} tentative(s)"
-    if ! curl -fsS --max-time 5 -o /dev/null "$WEB_URL"; then
-      echo "L'API répond mais le front ne sert rien sur $WEB_URL" >&2
-      exit 1
-    fi
-    echo "  Front en ligne"
+  if curl -fsS --max-time 5 -o /dev/null "$HEALTH_URL" 2>&1 &&
+    curl -fsS --max-time 5 -o /dev/null "$WEB_URL" 2>&1; then
+    echo "  API et front en ligne après ${attempt} tentative(s)"
     docker image prune -f > /dev/null
     echo "▸ Déploiement $ENVIRONMENT terminé"
     exit 0
@@ -93,9 +89,11 @@ for attempt in $(seq 1 45); do
   sleep 2
 done
 
-echo "Readiness en échec sur $HEALTH_URL après 45 tentatives (requêtes bornées à 5 s et attente de 2 s)." >&2
+echo "Disponibilité de l’API ($HEALTH_URL) ou du front ($WEB_URL) non confirmée après 45 tentatives." >&2
 echo "--- 60 dernières lignes du service api ---" >&2
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=60 api >&2 || true
 echo "--- service migrate ---" >&2
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=30 migrate >&2 || true
+echo "--- service web ---" >&2
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=30 web >&2 || true
 exit 1

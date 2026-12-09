@@ -33,6 +33,7 @@ async function scenario({
   failFetch = '',
   failDockerCommand = '',
   readyDown = '',
+  webFailures = 0,
   environment = 'preprod',
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'equime-deploy-test-'));
@@ -64,7 +65,16 @@ docker() {
   printf 'docker:%s\\n' "$*" >> "$CALLS"
   [ -z "$MOCK_FAIL_DOCKER_COMMAND" ] || [[ "$*" != *" $MOCK_FAIL_DOCKER_COMMAND "* ]]
 }
-curl() { printf 'curl:%s\\n' "$*" >> "$CALLS"; if [[ "$*" == *'/health/ready'* ]]; then [ -z "$MOCK_READY_DOWN" ]; fi; }
+curl() {
+  printf 'curl:%s\\n' "$*" >> "$CALLS"
+  if [[ "$*" == *'/health/ready'* ]]; then
+    [ -z "$MOCK_READY_DOWN" ]
+  else
+    local attempts
+    attempts=$(grep -c '^curl:.*:8080/' "$CALLS")
+    [ "$attempts" -gt "$MOCK_WEB_FAILURES" ]
+  fi
+}
 sleep() { printf 'sleep:%s\\n' "$*" >> "$CALLS"; }
 export -f git flock docker curl sleep
 cd "$MOCK_WORKSPACE"
@@ -88,6 +98,7 @@ bash "$MOCK_SCRIPT" "$MOCK_ENVIRONMENT" "$MOCK_SHA" "$MOCK_WORKSPACE"
         MOCK_FAIL_FETCH: failFetch,
         MOCK_FAIL_DOCKER_COMMAND: failDockerCommand,
         MOCK_READY_DOWN: readyDown,
+        MOCK_WEB_FAILURES: String(webFailures),
       },
     });
     assert.equal(result.error, undefined);
@@ -187,6 +198,20 @@ test('une API vivante mais non prête empêche la validation du déploiement', a
   assert.match(result.calls, /curl:.*\/health\/ready/);
   assert.doesNotMatch(result.calls, /docker:image prune/);
   assert.doesNotMatch(result.stdout, /Déploiement preprod terminé/);
+});
+test('le déploiement attend un front qui démarre après l’API', async () => {
+  const result = await scenario({ webFailures: 1 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.calls.match(/^curl:.*:8080\//gm)?.length, 2);
+  assert.match(result.stdout, /API et front en ligne après 2 tentative/);
+});
+
+test('un front durablement indisponible bloque le déploiement', async () => {
+  const result = await scenario({ webFailures: 45 });
+  assert.notEqual(result.status, 0);
+  assert.equal(result.calls.match(/^curl:.*:8080\//gm)?.length, 45);
+  assert.match(result.calls, /docker:.*logs --tail=30 web/);
+  assert.doesNotMatch(result.calls, /docker:image prune/);
 });
 test('les scripts Bash passent le contrôle de syntaxe', () => {
   for (const script of [
