@@ -83,7 +83,8 @@ cavaliers(#id, famille_id → familles(id), prénom, nom, date_naissance?, nivea
           licence_url?, licence_numéro?, licence_statut, licence_expire_le?, motif_refus_licence?)
 
 chevaux(#id, nom, race?, année_naissance?, photo_url?, statut, niveau_min, niveau_max,
-        charge_hebdo_heures, charge_hebdo_max, seuil_alerte_heures)
+        charge_hebdo_max, seuil_alerte_heures)
+        -- charge hebdo courante : dérivée des affectations de la semaine (ADR 010)
 
 affinités_chevaux(#id, cavalier_id → cavaliers(id), cheval_id → chevaux(id), affinité,
                   UNIQUE(cavalier_id, cheval_id))
