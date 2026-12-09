@@ -1,0 +1,10 @@
+{
+  "targetedApi": {
+    "files": 5,
+    "passed": 127,
+    "durationSeconds": 74.24,
+    "terminalLogSha256": "d0d9ec00b796d532ff4e46c908550ddd9adc0dce10bf5e1daede8d2474ad3464"
+  },
+  "migrationSha256": "44a29e2e6df8be3efaab29616afbfc93ccdf879552b550c7d8741921611138fe",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468"
+}

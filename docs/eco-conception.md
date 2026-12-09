@@ -77,7 +77,11 @@ Corrections appliquées :
 | Stratégie | **Minimisation des données** : un seul cookie, aucun traceur ni outil d'analyse d'audience | `docs/rgpd.md` |
 | Hébergement | Un seul VPS mutualisé pour la préprod et la prod (conteneurs isolés), images Alpine légères | `docker-compose.*.yml` |
 
-## 5. Pistes identifiées (non réalisées)
+## 5. Mesure sur réseau mobile simulé — 7 décembre 2026
+
+La vitrine transfère 377 ko à la première visite et 92 ko au rechargement sous Vite Preview. Le calendrier représente 67 ko des 91 ko transférés au premier accès au planning familial. Le retour sur ce planning transfère moins de 1 ko, sans nouveau chargement JavaScript. Ces trois répétitions sur un même build concernent les parcours et les octets observés dans Chromium. Les mesures EcoIndex ci-dessus restent rattachées à leurs propres conditions. [Protocole et relevés](preuves/2026-12-07-mesures-mobile/README.md)
+
+## 6. Pistes identifiées (non réalisées)
 
 - Étendre les variantes aux autres photos des espaces connectés : elles pèsent déjà moins
   de 50 Ko chacune, le gain est faible.

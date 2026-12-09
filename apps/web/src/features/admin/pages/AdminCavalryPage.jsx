@@ -180,7 +180,7 @@ function HorsesPanel() {
             </p>
           </div>
           <p className="mt-6 font-sans text-xs text-primary-fg/70">
-            Charge moyenne {avgLoad} h · indice santé {healthIndex} %
+            Charge planifiée moyenne cette semaine {avgLoad} h · indice santé {healthIndex} %
           </p>
           <Link
             to="/admin/planning"
@@ -263,7 +263,7 @@ function HorsesPanel() {
                           />
                         </div>
                         <p className="font-sans text-sm text-muted-on-card">
-                          Charge : {horse.weeklyLoadHours}h / {horse.maxWeeklyLoadHours}h
+                          Cette semaine : {horse.weeklyLoadHours}h / {horse.maxWeeklyLoadHours}h
                         </p>
                       </div>
                     </Card>

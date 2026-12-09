@@ -6,5 +6,6 @@ build/
 coverage/
 package-lock.json
 *.md
+tmp/pdfs/
 
 audit-*.json

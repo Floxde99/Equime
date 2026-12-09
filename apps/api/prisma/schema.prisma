@@ -133,6 +133,7 @@ enum NotificationType {
   course_enrolled
   course_cancelled
   rider_absence
+  horse_assignment_attention
 }
 
 /// Journal d'audit admin (consultation / validation certificats médicaux — RGPD)
@@ -140,6 +141,7 @@ enum AdminAuditAction {
   medical_document_viewed
   medical_document_reviewed
   license_uploaded_by_admin
+  license_document_reviewed
 }
 
 // ============================================================
@@ -147,32 +149,41 @@ enum AdminAuditAction {
 // ============================================================
 
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  passwordHash String
-  firstName    String
-  lastName     String
-  phone        String?
-  role         Role      @default(client)
-  banned       Boolean   @default(false)
-  bannedAt     DateTime?
+  id             String    @id @default(cuid())
+  email          String    @unique
+  passwordHash   String
+  /// Incrémente à chaque révocation globale ; invalide durablement les JWT antérieurs.
+  sessionVersion Int       @default(0)
+  firstName      String
+  lastName       String
+  phone          String?
+  /// Adresse postale — mention obligatoire des factures (CGI, ann. II, art. 242 nonies A)
+  address        String?
+  billingAddressOpposed Boolean @default(false)
+  role           Role      @default(client)
+  banned         Boolean   @default(false)
+  bannedAt       DateTime?
   /// RGPD : renseigné lors de la suppression de compte (anonymisation, pas de hard delete)
-  anonymizedAt DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  anonymizedAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  family                  Family?
-  refreshTokens           RefreshToken[]
-  passwordResetTokens     PasswordResetToken[]
-  instructedCourses       Course[]                  @relation("CourseInstructor")
-  reportedIncidents       Incident[]                @relation("IncidentReporter")
-  horseHealthLogs         HorseHealthLog[]          @relation("HealthLogAuthor")
-  volunteerSignups        VolunteerSignup[]
+  family                   Family?
+  refreshTokens            RefreshToken[]
+  passwordResetTokens      PasswordResetToken[]
+  instructedCourses        Course[]                  @relation("CourseInstructor")
+  instructedEvents         Event[]                   @relation("EventInstructor")
+  reportedIncidents        Incident[]                @relation("IncidentReporter")
+  horseHealthLogs          HorseHealthLog[]          @relation("HealthLogAuthor")
+  volunteerSignups         VolunteerSignup[]
   conversationParticipants ConversationParticipant[]
-  sentMessages            Message[]                 @relation("MessageSender")
-  notifications           Notification[]
-  notificationPreferences NotificationPreference[]
-  adminAuditLogs          AdminAuditLog[]
+  sentMessages             Message[]                 @relation("MessageSender")
+  notifications            Notification[]
+  notificationPreferences  NotificationPreference[]
+  billingEmails            BillingEmail[]
+  adminAuditLogs           AdminAuditLog[]
+  recordedInvoiceRefunds   InvoiceRefund[]
+  checkoutRecoveries       StripeCheckoutRecovery[]
 
   @@index([role])
   @@map("users")
@@ -197,30 +208,32 @@ model Family {
 }
 
 model Rider {
-  id                       String         @id @default(cuid())
-  familyId                 String
-  firstName                String
-  lastName                 String
-  birthdate                DateTime
-  level                    RiderLevel     @default(initiation)
-  medicalCertificateUrl              String?
-  medicalCertificateStatus           DocumentStatus @default(missing)
-  medicalCertificateRejectionReason  String?
+  id                                String         @id @default(cuid())
+  familyId                          String
+  firstName                         String
+  lastName                          String
+  /// Requise à la création ; effacée lors de la suppression du compte famille.
+  birthdate                         DateTime?
+  level                             RiderLevel     @default(initiation)
+  /// Aucun fichier médical n'est conservé (minimisation, ADR 010) : la famille
+  /// déclare le certificat ou le questionnaire de santé, le club vérifie l'original.
+  medicalCertificateStatus          DocumentStatus @default(missing)
+  medicalCertificateRejectionReason String?
   /// Date de fin de validité du certificat (Excel 7.2) ; null = pas encore saisie
-  medicalCertificateExpiresAt        DateTime?
-  licenseUrl                         String?
-  licenseStatus                      DocumentStatus @default(missing)
-  licenseRejectionReason             String?
+  medicalCertificateExpiresAt       DateTime?
+  licenseUrl                        String?
+  licenseStatus                     DocumentStatus @default(missing)
+  licenseRejectionReason            String?
   /// Date de fin de validité de la licence FFE (Excel 7.2)
-  licenseExpiresAt                   DateTime?
+  licenseExpiresAt                  DateTime?
   /// Numéro de licence FFE — saisi indépendamment du justificatif (le club
   /// le fournit parfois avant le document, ou un adhérent arrive en cours
   /// d'année avec une licence de son club précédent)
-  licenseNumber                      String?
-  /// RGPD : consentement explicite au stockage du certificat médical
-  medicalConsentAt         DateTime?
-  createdAt                DateTime       @default(now())
-  updatedAt                DateTime       @updatedAt
+  licenseNumber                     String?
+  /// Date de l'attestation sur l'honneur de la famille (certificat ou questionnaire de santé)
+  medicalDeclaredAt                 DateTime?
+  createdAt                         DateTime       @default(now())
+  updatedAt                         DateTime       @updatedAt
 
   family             Family              @relation(fields: [familyId], references: [id])
   affinities         HorseAffinity[]
@@ -228,6 +241,7 @@ model Rider {
   eventRegistrations EventRegistration[]
   incidents          Incident[]
   adminAuditLogs     AdminAuditLog[]
+  contracts          RiderContract[]
 
   @@index([familyId])
   @@map("riders")
@@ -238,22 +252,22 @@ model Rider {
 // ============================================================
 
 model Horse {
-  id                 String      @id @default(cuid())
-  name               String
-  breed              String?
-  birthYear          Int?
-  photoUrl           String?
-  status             HorseStatus @default(fit)
+  id                  String      @id @default(cuid())
+  name                String
+  breed               String?
+  birthYear           Int?
+  photoUrl            String?
+  status              HorseStatus @default(fit)
   /// Plage de niveaux cavalier compatibles (score d'attribution +5)
-  minLevel           RiderLevel  @default(initiation)
-  maxLevel           RiderLevel  @default(galop_7)
-  /// Charge de travail courante sur la semaine (heures)
-  weeklyLoadHours    Float       @default(0)
-  maxWeeklyLoadHours Float       @default(12)
+  minLevel            RiderLevel  @default(initiation)
+  maxLevel            RiderLevel  @default(galop_7)
+  /// Ancien cumul conservé sans mise à jour ; les charges métier sont calculées depuis les affectations datées.
+  weeklyLoadHours     Float       @default(0)
+  maxWeeklyLoadHours  Float       @default(12)
   /// Seuil d'alerte de charge affiché sur le dashboard admin
-  alertThresholdHours Float      @default(10)
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+  alertThresholdHours Float       @default(10)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
 
   affinities         HorseAffinity[]
   enrollments        CourseEnrollment[]
@@ -263,6 +277,26 @@ model Horse {
 
   @@index([status])
   @@map("horses")
+}
+
+/// Outbox technique : identifiants d'agrégats sans FK pour ne pas inverser le verrou parent → chevaux.
+model HorseReassignmentTask {
+  id             String   @id @default(cuid())
+  kind           String
+  parentId       String
+  sourceHorseId  String
+  reassign       Boolean  @default(true)
+  revision       Int      @default(1)
+  queuedAt       DateTime @default(now())
+  nextAttemptAt  DateTime @default(now())
+  attempts       Int      @default(0)
+  lastErrorCode  String?
+  completedAt    DateTime?
+  outcome        String?
+
+  @@unique([kind, parentId])
+  @@index([completedAt, nextAttemptAt])
+  @@map("horse_reassignment_tasks")
 }
 
 model HorseAffinity {
@@ -290,6 +324,7 @@ model Space {
   updatedAt DateTime  @updatedAt
 
   courses Course[]
+  events  Event[]
 
   @@map("spaces")
 }
@@ -355,20 +390,28 @@ model CourseEnrollment {
   id              String           @id @default(cuid())
   courseId        String
   riderId         String
+  riderContractId String?
   horseId         String?
   attendance      AttendanceStatus @default(pending)
+  /// Débit réellement effectué pour la réservation active (false pour un forçage gratuit).
+  quotaDebited    Boolean          @default(false)
+  /// Libération avant le cours ; distincte d'une présence excusée constatée après le début.
+  releasedAt      DateTime?
   /// Renseigné par l'attribution automatique ou l'override manuel du moniteur
   horseAssignedAt DateTime?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
-  course Course @relation(fields: [courseId], references: [id])
-  rider  Rider  @relation(fields: [riderId], references: [id])
-  horse  Horse? @relation(fields: [horseId], references: [id])
+  course        Course         @relation(fields: [courseId], references: [id])
+  rider         Rider          @relation(fields: [riderId], references: [id])
+  horse         Horse?         @relation(fields: [horseId], references: [id])
+  riderContract RiderContract? @relation(fields: [riderContractId, riderId], references: [id, riderId], onDelete: Restrict)
 
   @@unique([courseId, riderId])
   @@index([riderId])
   @@index([horseId])
+  @@index([courseId, releasedAt])
+  @@index([riderContractId])
   @@map("course_enrollments")
 }
 
@@ -383,15 +426,24 @@ model Event {
   type        EventType
   startAt     DateTime
   endAt       DateTime
+  /// Plages communes chevaux/moniteur/espace ; [] = créneau entier sur une journée, historique inconnu sur plusieurs jours.
+  dailyWorkPeriods Json @default("[]")
   capacity    Int
   priceCents  Int       @default(0)
   location    String?
+  /// Null sur les historiques sans responsable renseigné ; jamais déduit d'un libellé.
+  instructorId String?
+  spaceId      String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   registrations EventRegistration[]
+  instructor User? @relation("EventInstructor", fields: [instructorId], references: [id], onDelete: Restrict)
+  space Space? @relation(fields: [spaceId], references: [id], onDelete: Restrict)
 
   @@index([startAt])
+  @@index([instructorId, startAt])
+  @@index([spaceId, startAt])
   @@map("events")
 }
 
@@ -424,15 +476,132 @@ model SubscriptionPlan {
   id              String   @id @default(cuid())
   name            String   @unique
   description     String?
-  priceCents      Int
+  /// Ancien prix mensuel conservé pour l'historique ; aucun tarif opérationnel.
+  priceCents      Int      @default(0)
   sessionsPerWeek Int
   active          Boolean  @default(true)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  families Family[]
+  families     Family[]
+  seasonOffers SeasonOffer[]
 
   @@map("subscription_plans")
+}
+
+/// Calendrier du club : dates civiles locales (Europe/Paris), septembre à juin.
+model SchoolSeason {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  schoolZone  String
+  startOn     DateTime  @db.Date
+  endOn       DateTime  @db.Date
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  terms            SchoolTerm[]
+  closures         SchoolClosure[]
+  offers           SeasonOffer[]
+  paymentSchedules SchoolPaymentSchedule[]
+  contracts        RiderContract[]
+
+  @@index([startOn, endOn])
+  @@map("school_seasons")
+}
+
+/// Dates de paiement décidées par le club ; elles ne renouvellent aucun droit.
+model SchoolPaymentSchedule {
+  id           String       @id @default(cuid())
+  seasonId     String
+  installments Int
+  dueDays      DateTime[]   @db.Date
+  season       SchoolSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, installments])
+  @@map("school_payment_schedules")
+}
+
+model SchoolTerm {
+  id       String       @id @default(cuid())
+  seasonId String
+  position Int
+  startOn  DateTime     @db.Date
+  endOn    DateTime     @db.Date
+  season   SchoolSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, position])
+  @@map("school_terms")
+}
+
+/// Fermeture du premier jour inclus jusqu'au jour de reprise exclu.
+model SchoolClosure {
+  id       String       @id @default(cuid())
+  seasonId String
+  label    String
+  startOn  DateTime     @db.Date
+  resumeOn DateTime     @db.Date
+  season   SchoolSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@index([seasonId, startOn, resumeOn])
+  @@map("school_closures")
+}
+
+/// Tarif et droits par cavalier pour une période : 0 = année, 1..3 = trimestre.
+/// Aucun montant historique mensuel n'est converti implicitement.
+model SeasonOffer {
+  id           String           @id @default(cuid())
+  seasonId     String
+  planId       String
+  period       Int
+  priceCents   Int
+  sessionCount Int
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  season       SchoolSeason     @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  contracts    RiderContract[]
+
+  @@unique([seasonId, planId, period])
+  @@index([planId])
+  @@map("season_offers")
+}
+
+/// Engagement individuel : prix et droits figés, indépendants de l'échelonnement.
+model RiderContract {
+  id                String   @id @default(cuid())
+  riderId           String
+  seasonId          String
+  offerId           String
+  period            Int
+  planName          String
+  sessionsPerWeek   Int
+  startsOn          DateTime @db.Date
+  endsOn            DateTime @db.Date
+  expiresOn         DateTime @db.Date
+  priceCents        Int
+  discountCents     Int
+  totalCents        Int
+  discountLabel     String?
+  discountPercent   Int?
+  sessionCount      Int
+  remainingSessions Int
+  paymentCount      Int
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  rider       Rider              @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  season      SchoolSeason       @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  offer       SeasonOffer        @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  invoiceItem InvoiceItem?
+  enrollments CourseEnrollment[]
+
+  @@unique([riderId, seasonId, period])
+  @@unique([id, riderId])
+  @@index([riderId, expiresOn])
+  @@index([seasonId])
+  @@index([offerId])
+  @@map("rider_contracts")
 }
 
 model DiscountRule {
@@ -451,45 +620,177 @@ model DiscountRule {
 }
 
 model Invoice {
-  id                       String        @id @default(cuid())
-  familyId                 String
-  number                   String        @unique
-  status                   InvoiceStatus @default(draft)
-  issuedAt                 DateTime?
-  dueAt                    DateTime?
-  totalCents               Int           @default(0)
-  paidAt                   DateTime?
+  id                      String        @id @default(cuid())
+  familyId                String
+  number                  String        @unique
+  status                  InvoiceStatus @default(draft)
+  issuedAt                DateTime?
+  /// Identité du destinataire et de l'émetteur figée à l'émission ; NULL pour l'historique inconnu.
+  billingIdentity         Json?
+  dueAt                   DateTime?
+  totalCents              Int           @default(0)
+  /// Taux de TVA figé à l'émission, en points de base (550 = 5,5 % ; 0 = non assujetti).
+  /// Les prix sont TTC : `vatCents` est la TVA incluse dans `totalCents` (ADR 010).
+  vatRateBp               Int           @default(0)
+  vatCents                Int           @default(0)
+  paidAt                  DateTime?
   /// Session Stripe Checkout (idempotence / reprise) — unique si présente
-  stripeCheckoutSessionId  String?       @unique
+  stripeCheckoutSessionId String?       @unique
   /// PaymentIntent Stripe une fois le paiement confirmé
-  stripePaymentIntentId    String?
-  createdAt                DateTime      @default(now())
-  updatedAt                DateTime      @updatedAt
+  stripePaymentIntentId   String?
+  checkoutGeneration      Int           @default(0)
+  stripePaymentFailedAt   DateTime?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
 
-  family Family        @relation(fields: [familyId], references: [id])
-  items  InvoiceItem[]
+  family       Family               @relation(fields: [familyId], references: [id])
+  items        InvoiceItem[]
+  installments InvoiceInstallment[]
+  refund       InvoiceRefund?
+  checkoutAttempts StripeCheckoutAttempt[]
+  billingEmails BillingEmail[]
 
   @@index([familyId, status])
   @@map("invoices")
 }
 
-model InvoiceItem {
-  id                   String   @id @default(cuid())
-  invoiceId            String
-  label                String
-  quantity             Int      @default(1)
-  unitCents            Int
-  totalCents           Int
-  /// Idempotence facture stage (Excel 12.1) : une ligne max par inscription
-  eventRegistrationId  String?  @unique
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+enum FinancialEventKind {
+  issued
+  overdue
+  closed_without_payment
+  stage_cancelled
+  checkout_linked
+  payment_recorded
+  installment_recorded
+  refund_recorded
+}
 
-  invoice            Invoice            @relation(fields: [invoiceId], references: [id])
-  eventRegistration  EventRegistration? @relation(fields: [eventRegistrationId], references: [id])
+enum FinancialEventSource {
+  system
+  staff
+  family
+  simulation
+  stripe_checkout
+  stripe_confirmation
+  stripe_webhook
+  stripe_recovery
+}
+
+/// Les références restent lisibles même après suppression des objets associés.
+model FinancialEvent {
+  sequence    BigInt               @id @default(autoincrement())
+  invoiceId   String
+  kind        FinancialEventKind
+  source      FinancialEventSource
+  actorId     String?
+  amountCents Int?
+  before      Json?
+  after       Json
+  recordedAt  DateTime             @default(now())
+
+  @@index([invoiceId, sequence])
+  @@map("financial_events")
+}
+
+/// Remboursement manuel intégral d'une facture de stage, sans appel de paiement.
+model InvoiceRefund {
+  id           String   @id @default(cuid())
+  invoiceId    String   @unique
+  amountCents  Int
+  occurredOn   DateTime @db.Date
+  reference    String
+  recordedById String
+  createdAt    DateTime @default(now())
+  invoice      Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  recordedBy   User     @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([occurredOn])
+  @@map("invoice_refunds")
+}
+
+model InvoiceItem {
+  id                  String   @id @default(cuid())
+  invoiceId           String
+  label               String
+  quantity            Int      @default(1)
+  unitCents           Int
+  totalCents          Int
+  /// Idempotence facture stage (Excel 12.1) : une ligne max par inscription
+  eventRegistrationId String?  @unique
+  riderContractId     String?  @unique
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  invoice           Invoice            @relation(fields: [invoiceId], references: [id])
+  eventRegistration EventRegistration? @relation(fields: [eventRegistrationId], references: [id])
+  riderContract     RiderContract?     @relation(fields: [riderContractId], references: [id], onDelete: Restrict)
 
   @@index([invoiceId])
   @@map("invoice_items")
+}
+
+/// Paiement partiel d'une facture de forfait ; aucune nouvelle facture mensuelle.
+model InvoiceInstallment {
+  id                      String    @id @default(cuid())
+  invoiceId               String
+  dueOn                   DateTime  @db.Date
+  amountCents             Int
+  paidAt                  DateTime?
+  stripeCheckoutSessionId String?   @unique
+  stripePaymentIntentId   String?
+  checkoutGeneration      Int       @default(0)
+  stripePaymentFailedAt   DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  invoice                 Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  checkoutAttempts StripeCheckoutAttempt[]
+
+  @@unique([invoiceId, dueOn])
+  @@index([dueOn, paidAt])
+  @@map("invoice_installments")
+}
+
+/// Intention durable avant appel Stripe ; paramètres figés, association récupérable par webhook.
+model StripeCheckoutAttempt {
+  id                String @id @default(cuid())
+  invoiceId         String
+  installmentId     String?
+  targetKey         String
+  generation        Int
+  previousSessionId String?
+  amountCents       Int
+  currency          String
+  stripeAccountId   String?
+  livemode          Boolean
+  request           Json
+  sessionId         String? @unique
+  createdAt         DateTime @default(now())
+  invoice           Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  installment       InvoiceInstallment? @relation(fields: [installmentId], references: [id], onDelete: Cascade)
+  recoveries        StripeCheckoutRecovery[]
+
+  @@unique([invoiceId, targetKey, generation])
+  @@index([createdAt])
+  @@map("stripe_checkout_attempts")
+}
+
+/// Vérification manuelle : auteur courant, état Stripe observé et effets locaux, sans données de carte.
+model StripeCheckoutRecovery {
+  id                 String @id @default(cuid())
+  attemptId          String
+  actorId            String
+  sessionId          String
+  sessionPaid        Boolean
+  associationCreated Boolean
+  paymentRecorded    Boolean
+  createdAt          DateTime @default(now())
+  attempt            StripeCheckoutAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  actor              User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt, id])
+  @@index([attemptId])
+  @@index([actorId])
+  @@map("stripe_checkout_recoveries")
 }
 
 // ============================================================
@@ -521,14 +822,14 @@ model Incident {
 }
 
 model VolunteerMission {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   title       String
   description String?
   startAt     DateTime
   endAt       DateTime?
   slots       Int
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   signups VolunteerSignup[]
 
@@ -617,6 +918,27 @@ model Notification {
 
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+/// Livraison différée d'un avis financier. L'adresse est relue au moment de l'envoi.
+model BillingEmail {
+  id            String           @id @default(cuid())
+  userId        String
+  invoiceId     String
+  type          NotificationType
+  body          String
+  attempts      Int              @default(0)
+  nextAttemptAt DateTime         @default(now())
+  failedAt      DateTime?
+  createdAt     DateTime         @default(now())
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invoice       Invoice          @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([failedAt, nextAttemptAt, id])
+  @@index([createdAt])
+  @@index([userId])
+  @@index([invoiceId])
+  @@map("billing_emails")
 }
 
 model NotificationPreference {

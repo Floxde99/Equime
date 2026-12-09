@@ -114,6 +114,39 @@ describe('rankCandidateHorses', () => {
 });
 
 describe('simulateHorseAssignments', () => {
+  it.each([
+    ['galop_1', 2],
+    ['galop_4', 1],
+    ['galop_2', 0],
+  ])(
+    'relit le niveau d’un cavalier déjà attribué sans retirer sa monture : %s',
+    (level, conflictCount) => {
+      const enrollment = {
+        id: 'existing',
+        horseId: 'assigned',
+        rider: { id: 'r', firstName: 'Test', lastName: 'Niveau', level },
+      };
+      const result = simulateHorseAssignments({
+        course: { ...course, minLevel: 'galop_2', maxLevel: 'galop_3' },
+        enrollments: [enrollment],
+        horses: [
+          {
+            id: 'assigned',
+            name: 'Confirmé',
+            status: 'fit',
+            minLevel: 'galop_2',
+            maxLevel: 'galop_3',
+            weeklyLoadHours: 0,
+            maxWeeklyLoadHours: 12,
+          },
+        ],
+        affinities: [],
+      });
+      expect(result.assignments).toEqual([]);
+      expect(result.conflicts).toHaveLength(conflictCount);
+      expect(enrollment.horseId).toBe('assigned');
+    }
+  );
   it('attribue le meilleur cheval disponible sans doublon dans la séance', () => {
     const result = simulateHorseAssignments({
       course,

@@ -1,5 +1,5 @@
 import { Menu, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router';
 
 import { BrandLockup } from '@/components/ui/brand-lockup.jsx';
@@ -23,45 +23,91 @@ import { useAuthStore } from '@/stores/authStore.js';
 export function ConnectedShell({ eyebrow, items, cta, notificationsTo, navLabel }) {
   const user = useAuthStore((s) => s.user);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerId = useId();
+  const drawer = useRef(null);
+  const desktopSidebar = useRef(null);
   const initials = `${user?.firstName?.[0] ?? ''}${user?.lastName?.[0] ?? ''}`.toUpperCase();
+
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    // Même seuil que les classes Tailwind md du bouton et de la barre latérale.
+    const desktop = window.matchMedia('(min-width: 48rem)');
+    const closeOnDesktop = () => {
+      if (!desktop.matches) return;
+      drawer.current?.close();
+      const sidebar = desktopSidebar.current;
+      (sidebar?.querySelector('[aria-current="page"]') ?? sidebar?.querySelector('nav a'))?.focus();
+    };
+    desktop.addEventListener('change', closeOnDesktop);
+    closeOnDesktop();
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, [drawerOpen]);
+
+  function closeDrawer() {
+    drawer.current?.close();
+  }
 
   return (
     <div className="min-h-screen bg-background">
       <SkipLink />
 
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-72 flex-col bg-paper md:flex">
+      <aside
+        ref={desktopSidebar}
+        className="fixed inset-y-0 left-0 z-40 hidden w-72 flex-col bg-paper md:flex"
+      >
         <SidebarBody eyebrow={eyebrow} items={items} cta={cta} navLabel={navLabel} />
       </aside>
 
-      {drawerOpen ? (
-        <div className="fixed inset-0 z-50 md:hidden">
+      <dialog
+        ref={drawer}
+        id={drawerId}
+        aria-label={navLabel}
+        className="fixed inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-72 max-w-full overflow-y-auto overscroll-contain bg-paper shadow-[0_12px_32px_rgba(26,28,28,0.12)] backdrop:bg-ink/40"
+        onClose={(event) => setDrawerOpen(event.currentTarget.open)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return;
+          const controls = event.currentTarget.querySelectorAll('a[href], button:not([disabled])');
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          const active = document.activeElement;
+          if (event.shiftKey && active === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+          if (
+            event.clientX < left ||
+            event.clientX >= right ||
+            event.clientY < top ||
+            event.clientY >= bottom
+          )
+            closeDrawer();
+        }}
+      >
+        <div className="flex justify-end p-3">
           <button
             type="button"
-            className="absolute inset-0 bg-ink/40"
+            className="inline-flex size-11 items-center justify-center rounded-lg text-on-card"
             aria-label="Fermer le menu"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <aside className="relative flex h-full w-72 flex-col bg-paper shadow-[0_12px_32px_rgba(26,28,28,0.12)]">
-            <div className="flex justify-end p-3">
-              <button
-                type="button"
-                className="inline-flex size-11 items-center justify-center rounded-lg text-on-card"
-                aria-label="Fermer le menu"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <X className="size-5" />
-              </button>
-            </div>
-            <SidebarBody
-              eyebrow={eyebrow}
-              items={items}
-              cta={cta}
-              navLabel={`${navLabel} mobile`}
-              onNavigate={() => setDrawerOpen(false)}
-            />
-          </aside>
+            onClick={closeDrawer}
+          >
+            <X aria-hidden="true" className="size-5" />
+          </button>
         </div>
-      ) : null}
+        <SidebarBody
+          eyebrow={eyebrow}
+          items={items}
+          cta={cta}
+          navLabel={`${navLabel} mobile`}
+          onNavigate={closeDrawer}
+        />
+      </dialog>
 
       <div className="md:ml-72">
         <header className="sticky top-0 z-30 bg-background/80 backdrop-blur-xl">
@@ -71,10 +117,17 @@ export function ConnectedShell({ eyebrow, items, cta, notificationsTo, navLabel 
                 type="button"
                 className="inline-flex size-11 items-center justify-center rounded-lg text-on-card md:hidden"
                 aria-label="Ouvrir le menu"
+                aria-haspopup="dialog"
+                aria-controls={drawerId}
                 aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen(true)}
+                onClick={(event) => {
+                  // Certains navigateurs ne focalisent pas un bouton activé au toucher.
+                  event.currentTarget.focus();
+                  drawer.current?.showModal();
+                  setDrawerOpen(true);
+                }}
               >
-                <Menu className="size-5" />
+                <Menu aria-hidden="true" className="size-5" />
               </button>
               <BrandLockup size="md" tone="dark" showMark={false} />
             </div>

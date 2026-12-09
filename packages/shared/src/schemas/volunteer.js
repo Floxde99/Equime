@@ -16,7 +16,7 @@ const missionBodySchema = z.object({
     .optional()
     .or(z.literal('').transform(() => undefined)),
   startAt: z.coerce.date(),
-  endAt: z.coerce.date().optional(),
+  endAt: z.coerce.date().nullable().optional(),
   slots: z.coerce.number().int().positive().max(100),
 });
 
@@ -28,6 +28,7 @@ function validateMissionBody(data, ctx) {
 }
 
 export const createVolunteerMissionSchema = missionBodySchema.superRefine(validateMissionBody);
+export const volunteerMissionStateSchema = missionBodySchema.superRefine(validateMissionBody);
 export const updateVolunteerMissionSchema = missionBodySchema
   .partial()
   .superRefine(validateMissionBody);

@@ -1,0 +1,1080 @@
+{
+  "command": "rtk npm run test:isolated:e2e",
+  "source": "test-results/isolated/report.json",
+  "sourceSha256": "c937d6a6829901c8b90e4faec6369eea8ebe9111919a2411da0d3375fe18431f",
+  "stats": {
+    "startTime": "2026-10-28T09:33:24.625Z",
+    "duration": 537655.9519999999,
+    "expected": 76,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "errors": [],
+  "cases": [
+    {
+      "file": "booking-session.spec.js",
+      "line": 347,
+      "title": "la cavalerie affiche la semaine de Marseille sans cumuler les autres semaines ni le compteur historique",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 8178
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 403,
+      "title": "le club renseigne les mêmes plages de travail chaque jour du stage et les retrouve après rechargement",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7884
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 468,
+      "title": "la récupération exige une confirmation, révoque les sessions et refuse un lien déjà utilisé",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7165
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 548,
+      "title": "une naissance effacée reste inconnue et ne permet pas une déclaration de santé implicite",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5622
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 593,
+      "title": "la famille modifie son profil et retrouve ses coordonnées après rechargement",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7514
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 631,
+      "title": "la famille retrouve les coordonnées d’émission après une modification de profil",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4388
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 647,
+      "title": "la famille supprime son compte avec effacement des cavaliers et révocation sans altérer sa facture",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6443
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 701,
+      "title": "le club valide la santé et refuse une licence avec deux décisions journalisées",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5529
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 760,
+      "title": "une adresse oubliée bloque le stage puis une opposition explicite permet sa facture",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 9118
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 823,
+      "title": "le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 15118
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 925,
+      "title": "réserver puis annoncer une absence actualise le quota et rend la place",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5916
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 959,
+      "title": "une inscription au stage retire le cours en conflit et son annulation rend la proposition",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6221
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1003,
+      "title": "déconnexion, autre compte et rechargement isolent les données de famille",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5388
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1024,
+      "title": "une panne temporaire du refresh propose de réessayer sans perdre le cookie de session",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4944
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1054,
+      "title": "publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 14571
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1158,
+      "title": "une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7421
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1208,
+      "title": "les engagements saisonniers débitent une réservation et rendent la séance après absence",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 10315
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1254,
+      "title": "les paiements partiels conservent les droits et les engagements sont consultables par le club",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 8421
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1305,
+      "title": "le bénévolat conserve l’inscription personnelle et libère la place après désinscription",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5857
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1328,
+      "title": "le bénévolat conserve la visibilité personnelle après un changement de compte",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6249
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1348,
+      "title": "le bénévolat refuse la suppression admin d’une mission occupée et permet de fermer le dialogue",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4112
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1367,
+      "title": "la vitrine affiche les forfaits publiés et l’admin crée une facture ponctuelle explicite",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 8564
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1446,
+      "title": "le planning refuse un moniteur occupé, conserve la saisie et accepte le créneau suivant",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5668
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 347,
+      "title": "la cavalerie affiche la semaine de Marseille sans cumuler les autres semaines ni le compteur historique",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6797
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 403,
+      "title": "le club renseigne les mêmes plages de travail chaque jour du stage et les retrouve après rechargement",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6122
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 468,
+      "title": "la récupération exige une confirmation, révoque les sessions et refuse un lien déjà utilisé",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5421
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 548,
+      "title": "une naissance effacée reste inconnue et ne permet pas une déclaration de santé implicite",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4697
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 593,
+      "title": "la famille modifie son profil et retrouve ses coordonnées après rechargement",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6297
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 631,
+      "title": "la famille retrouve les coordonnées d’émission après une modification de profil",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4567
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 647,
+      "title": "la famille supprime son compte avec effacement des cavaliers et révocation sans altérer sa facture",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5823
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 701,
+      "title": "le club valide la santé et refuse une licence avec deux décisions journalisées",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4898
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 760,
+      "title": "une adresse oubliée bloque le stage puis une opposition explicite permet sa facture",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 8026
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 823,
+      "title": "le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 12210
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 925,
+      "title": "réserver puis annoncer une absence actualise le quota et rend la place",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5025
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 959,
+      "title": "une inscription au stage retire le cours en conflit et son annulation rend la proposition",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5308
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1003,
+      "title": "déconnexion, autre compte et rechargement isolent les données de famille",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4387
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1024,
+      "title": "une panne temporaire du refresh propose de réessayer sans perdre le cookie de session",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 3805
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1054,
+      "title": "publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 12020
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1158,
+      "title": "une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6613
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1208,
+      "title": "les engagements saisonniers débitent une réservation et rendent la séance après absence",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 8925
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1254,
+      "title": "les paiements partiels conservent les droits et les engagements sont consultables par le club",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6343
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1305,
+      "title": "le bénévolat conserve l’inscription personnelle et libère la place après désinscription",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4644
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1328,
+      "title": "le bénévolat conserve la visibilité personnelle après un changement de compte",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5024
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1348,
+      "title": "le bénévolat refuse la suppression admin d’une mission occupée et permet de fermer le dialogue",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4083
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1367,
+      "title": "la vitrine affiche les forfaits publiés et l’admin crée une facture ponctuelle explicite",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7818
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1446,
+      "title": "le planning refuse un moniteur occupé, conserve la saisie et accepte le créneau suivant",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5665
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1519,
+      "title": "le planning refuse un cours ponctuel fermé, conserve la saisie et accepte le jour de reprise",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5576
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1519,
+      "title": "le planning refuse un cours ponctuel fermé, conserve la saisie et accepte le jour de reprise",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4915
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1571,
+      "title": "le formulaire génère une série à la même heure locale après le changement d’heure",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5350
+        }
+      ]
+    },
+    {
+      "file": "booking-session.spec.js",
+      "line": 1571,
+      "title": "le formulaire génère une série à la même heure locale après le changement d’heure",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5107
+        }
+      ]
+    },
+    {
+      "file": "checkout-attempts.spec.js",
+      "line": 114,
+      "title": "le club consulte les auteurs et effets des vérifications sans confondre répétition et encaissement",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6630
+        }
+      ]
+    },
+    {
+      "file": "checkout-attempts.spec.js",
+      "line": 161,
+      "title": "le club retrouve une tentative et conserve sa référence lorsque Stripe n’est pas configuré",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 9533
+        }
+      ]
+    },
+    {
+      "file": "checkout-attempts.spec.js",
+      "line": 114,
+      "title": "le club consulte les auteurs et effets des vérifications sans confondre répétition et encaissement",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5037
+        }
+      ]
+    },
+    {
+      "file": "checkout-attempts.spec.js",
+      "line": 161,
+      "title": "le club retrouve une tentative et conserve sa référence lorsque Stripe n’est pas configuré",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 8146
+        }
+      ]
+    },
+    {
+      "file": "event-readiness.spec.js",
+      "line": 118,
+      "title": "la famille attend l’organisation du stage puis peut s’inscrire après sa réparation par le club",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 12318
+        }
+      ]
+    },
+    {
+      "file": "event-readiness.spec.js",
+      "line": 118,
+      "title": "la famille attend l’organisation du stage puis peut s’inscrire après sa réparation par le club",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 9353
+        }
+      ]
+    },
+    {
+      "file": "event-resources.spec.js",
+      "line": 98,
+      "title": "le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 11108
+        }
+      ]
+    },
+    {
+      "file": "event-resources.spec.js",
+      "line": 98,
+      "title": "le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7201
+        }
+      ]
+    },
+    {
+      "file": "financial-movements.spec.js",
+      "line": 103,
+      "title": "exporter une échéance actuelle et un remboursement ancien par mouvement conserve les comptes",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5050
+        }
+      ]
+    },
+    {
+      "file": "financial-movements.spec.js",
+      "line": 103,
+      "title": "exporter une échéance actuelle et un remboursement ancien par mouvement conserve les comptes",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 4453
+        }
+      ]
+    },
+    {
+      "file": "horse-photos.spec.js",
+      "line": 66,
+      "title": "la fiche signale les erreurs photo, conserve le portrait, permet de reprendre et protège le suivi du cheval",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6921
+        }
+      ]
+    },
+    {
+      "file": "horse-photos.spec.js",
+      "line": 66,
+      "title": "la fiche signale les erreurs photo, conserve le portrait, permet de reprendre et protège le suivi du cheval",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5538
+        }
+      ]
+    },
+    {
+      "file": "horse-reassignment.spec.js",
+      "line": 142,
+      "title": "la mise au repos remplace automatiquement la monture du cours futur sans désinscrire le cavalier",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6749
+        }
+      ]
+    },
+    {
+      "file": "horse-reassignment.spec.js",
+      "line": 166,
+      "title": "sans monture disponible la cloche conserve une alerte lisible et les inscriptions du cours",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5408
+        }
+      ]
+    },
+    {
+      "file": "horse-reassignment.spec.js",
+      "line": 142,
+      "title": "la mise au repos remplace automatiquement la monture du cours futur sans désinscrire le cavalier",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5105
+        }
+      ]
+    },
+    {
+      "file": "horse-reassignment.spec.js",
+      "line": 166,
+      "title": "sans monture disponible la cloche conserve une alerte lisible et les inscriptions du cours",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 5488
+        }
+      ]
+    },
+    {
+      "file": "planning-attention.spec.js",
+      "line": 119,
+      "title": "suspendre un moniteur signale ses séances et permet un remplacement sans altérer les inscrits",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7514
+        }
+      ]
+    },
+    {
+      "file": "planning-attention.spec.js",
+      "line": 119,
+      "title": "suspendre un moniteur signale ses séances et permet un remplacement sans altérer les inscrits",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 6404
+        }
+      ]
+    },
+    {
+      "file": "public-catalog.spec.js",
+      "line": 22,
+      "title": "la vitrine distingue le chargement d’un calendrier vide sans événement fictif",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 2091
+        }
+      ]
+    },
+    {
+      "file": "public-catalog.spec.js",
+      "line": 53,
+      "title": "une erreur du catalogue permet de réessayer et affiche ensuite le véritable événement au jour du club",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 3529
+        }
+      ]
+    },
+    {
+      "file": "public-catalog.spec.js",
+      "line": 22,
+      "title": "la vitrine distingue le chargement d’un calendrier vide sans événement fictif",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 1886
+        }
+      ]
+    },
+    {
+      "file": "public-catalog.spec.js",
+      "line": 53,
+      "title": "une erreur du catalogue permet de réessayer et affiche ensuite le véritable événement au jour du club",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 3643
+        }
+      ]
+    },
+    {
+      "file": "public-catalog.spec.js",
+      "line": 90,
+      "title": "le visiteur à UTC+14 voit les mêmes bornes de saison que le club",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 2607
+        }
+      ]
+    },
+    {
+      "file": "public-catalog.spec.js",
+      "line": 90,
+      "title": "le visiteur à UTC+14 voit les mêmes bornes de saison que le club",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 1842
+        }
+      ]
+    },
+    {
+      "file": "rider-planning-attention.spec.js",
+      "line": 201,
+      "title": "corriger le niveau conserve séance, monture et facture et signale les incompatibilités au club",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 12570
+        }
+      ]
+    },
+    {
+      "file": "rider-planning-attention.spec.js",
+      "line": 201,
+      "title": "corriger le niveau conserve séance, monture et facture et signale les incompatibilités au club",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "retry": 0,
+          "duration": 7105
+        }
+      ]
+    }
+  ]
+}

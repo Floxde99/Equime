@@ -3,6 +3,7 @@ import { ATTENDANCE_STATUS_LABELS } from '@equime/shared/labels';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { Alert } from '@/components/ui/alert.jsx';
 import { Badge } from '@/components/ui/badge.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { Card } from '@/components/ui/card.jsx';
@@ -10,6 +11,7 @@ import { HorsePortrait } from '@/components/ui/horse-portrait.jsx';
 import { PageHeader } from '@/components/ui/page-header.jsx';
 import { Select } from '@/components/ui/select.jsx';
 import { fetchEnrollments, fetchPlanning, updateAttendance } from '@/features/admin/api.js';
+import { invalidateHorseWork } from '@/lib/horseWorkQueries.js';
 
 /** @returns {{ from: string, to: string }} */
 function computeDefaultRange() {
@@ -25,24 +27,29 @@ export function AttendancePage() {
   const [courseId, setCourseId] = useState('');
   const [range] = useState(() => computeDefaultRange());
 
-  const { data: events = [] } = useQuery({
+  const planning = useQuery({
     queryKey: ['planning', range, 'mine'],
     queryFn: () => fetchPlanning(range.from, range.to, 'mine'),
   });
 
-  const { data: enrollments = [] } = useQuery({
+  const events = planning.data ?? [];
+  const selected = events.find((event) => event.id === courseId);
+  const roster = useQuery({
     queryKey: ['enrollments', courseId],
     queryFn: () => fetchEnrollments(courseId),
-    enabled: Boolean(courseId),
+    enabled: Boolean(selected),
   });
+  const enrollments = roster.data ?? [];
 
   const mutation = useMutation({
     mutationFn: ({ enrollmentId, attendance }) =>
       updateAttendance(courseId, enrollmentId, attendance),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['enrollments', courseId] }),
+    onSuccess: () => {
+      invalidateHorseWork(qc);
+      qc.invalidateQueries({ queryKey: ['enrollments', courseId] });
+    },
   });
 
-  const selected = events.find((event) => event.id === courseId);
   const start = selected ? new Date(selected.start) : null;
   const end = selected ? new Date(selected.end) : null;
   const live = start && end ? Date.now() >= start.getTime() && Date.now() <= end.getTime() : false;
@@ -57,17 +64,22 @@ export function AttendancePage() {
 
       <Card title="Choisir une séance">
         <Select
+          id="attendance-course"
           label="Cours"
-          value={courseId}
-          onChange={(e) => setCourseId(e.target.value)}
+          value={selected?.id ?? ''}
+          onChange={(e) => {
+            mutation.reset();
+            setCourseId(e.target.value);
+          }}
           options={[
             { value: '', label: '— Sélectionner —' },
             ...events.map((event) => ({
               value: event.id,
-              label: `${event.title} (${new Date(event.start).toLocaleString('fr-FR')})`,
+              label: `${event.title} (${new Date(event.start).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })})`,
             })),
           ]}
         />
+        {planning.isError ? <Alert>{planning.error.message}</Alert> : null}
       </Card>
 
       {selected ? (
@@ -81,13 +93,35 @@ export function AttendancePage() {
             </div>
             <h2 className="font-display text-4xl text-primary">{selected.title}</h2>
             <p className="mt-2 font-sans text-sm text-muted">
-              {start?.toLocaleString('fr-FR')} · {selected.extendedProps?.instructorName}
+              {start?.toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })} ·{' '}
+              {selected.extendedProps?.instructorName}
             </p>
           </div>
         </header>
       ) : null}
 
-      {courseId ? (
+      {selected && roster.isError ? (
+        <Alert>
+          <p>
+            {roster.error.status === 404
+              ? 'Cette séance ne vous est plus accessible.'
+              : roster.error.message}
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              void planning.refetch();
+              void roster.refetch();
+            }}
+          >
+            Actualiser
+          </Button>
+        </Alert>
+      ) : null}
+      {selected && roster.isPending ? <p role="status">Chargement des inscrits…</p> : null}
+      {selected && mutation.isError ? <Alert>{mutation.error.message}</Alert> : null}
+      {selected && roster.isSuccess ? (
         <div className="grid grid-cols-12 gap-6">
           <Card className="col-span-12 lg:col-span-8" title="Liste des élèves">
             {enrollments.length === 0 ? (
@@ -132,11 +166,17 @@ export function AttendancePage() {
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        {enrollment.releasedAt ? (
+                          <p className="text-sm text-muted-on-card">
+                            Réservation libérée — une réinscription est nécessaire.
+                          </p>
+                        ) : null}
                         {ATTENDANCE_STATUS_VALUES.map((status) => (
                           <Button
                             key={status}
                             type="button"
                             variant={enrollment.attendance === status ? 'secondary' : 'ghost'}
+                            disabled={mutation.isPending || Boolean(enrollment.releasedAt)}
                             onClick={() =>
                               mutation.mutate({ enrollmentId: enrollment.id, attendance: status })
                             }

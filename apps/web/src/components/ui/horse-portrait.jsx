@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { HorseIcon } from '@/components/ui/horse-icon.jsx';
 import { apiFetchBlob } from '@/lib/apiClient.js';
@@ -23,18 +23,21 @@ export function HorsePortrait({ horse, className, alt = '' }) {
     staleTime: 5 * 60 * 1000,
   });
 
-  const [objectUrl, setObjectUrl] = useState(/** @type {string | null} */ (null));
-  useEffect(() => {
-    if (!blob) {
-      setObjectUrl(null);
-      return undefined;
-    }
-    const url = URL.createObjectURL(blob);
-    setObjectUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [blob]);
+  const objectUrl = useRef(null);
+  const attachPhoto = useCallback(
+    (image) => {
+      if (objectUrl.current) {
+        URL.revokeObjectURL(objectUrl.current);
+        objectUrl.current = null;
+      }
+      if (!image || !blob) return;
+      objectUrl.current = URL.createObjectURL(blob);
+      image.src = objectUrl.current;
+    },
+    [blob]
+  );
 
-  if (!objectUrl) {
+  if (!blob) {
     return (
       <span
         className={cn('flex items-center justify-center bg-paper text-muted-on-card', className)}
@@ -47,5 +50,5 @@ export function HorsePortrait({ horse, className, alt = '' }) {
     );
   }
 
-  return <img src={objectUrl} alt={alt} className={cn('object-cover', className)} />;
+  return <img ref={attachPhoto} alt={alt} className={cn('object-cover', className)} />;
 }

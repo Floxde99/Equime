@@ -79,7 +79,11 @@ export function Dialog({ open, onClose, title, children, footer, className }) {
       const active = document.activeElement;
 
       if (event.shiftKey) {
-        if (active === first || (dialogRef.current && !dialogRef.current.contains(active))) {
+        if (
+          active === first ||
+          active === dialogRef.current ||
+          (dialogRef.current && !dialogRef.current.contains(active))
+        ) {
           event.preventDefault();
           last.focus();
         }
@@ -114,17 +118,17 @@ export function Dialog({ open, onClose, title, children, footer, className }) {
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          'relative z-10 w-full max-h-[80vh] overflow-y-auto rounded-xl border border-border-on-card bg-card p-5 text-on-card shadow-2xl',
+          'relative z-10 w-full max-h-[80vh] overflow-y-auto overscroll-contain rounded-xl border border-border-on-card bg-card p-5 text-on-card shadow-2xl',
           className ?? 'max-w-md'
         )}
       >
-        <h2 id={titleId} className="font-sans text-lg font-semibold">
+        <h2 id={titleId} className="break-words font-sans text-lg font-semibold">
           {title}
         </h2>
         {children ? (
           <div className="mt-3 font-sans text-sm text-muted-on-card">{children}</div>
         ) : null}
-        {footer ? <div className="mt-6 flex justify-end gap-2">{footer}</div> : null}
+        {footer ? <div className="mt-6 flex flex-wrap justify-end gap-2">{footer}</div> : null}
       </div>
     </div>
   );
@@ -149,6 +153,7 @@ export function ConfirmDialog({
   title,
   confirmLabel = 'Confirmer',
   loading = false,
+  children,
 }) {
   return (
     <Dialog
@@ -159,14 +164,14 @@ export function ConfirmDialog({
         <>
           <button
             type="button"
-            className="inline-flex h-11 items-center rounded-lg border border-border-on-card px-6 font-sans text-sm font-semibold text-on-card"
+            className="inline-flex min-h-11 max-w-full items-center rounded-lg border border-border-on-card px-6 py-2 font-sans text-sm font-semibold text-on-card"
             onClick={onClose}
           >
             Annuler
           </button>
           <button
             type="button"
-            className="inline-flex h-11 items-center rounded-lg bg-danger px-6 font-sans text-sm font-semibold text-danger-fg disabled:opacity-50"
+            className="inline-flex min-h-11 max-w-full items-center rounded-lg bg-danger px-6 py-2 font-sans text-sm font-semibold text-danger-fg disabled:opacity-50"
             onClick={onConfirm}
             disabled={loading}
             aria-busy={loading || undefined}
@@ -175,6 +180,8 @@ export function ConfirmDialog({
           </button>
         </>
       }
-    />
+    >
+      {children}
+    </Dialog>
   );
 }

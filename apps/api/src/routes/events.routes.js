@@ -6,6 +6,7 @@ import {
   eventRegistrationSchema,
   forceQuerySchema,
   overrideHorseSchema,
+  recordStageRefundSchema,
   ROLES,
   updateEventSchema,
 } from '@equime/shared';
@@ -20,6 +21,13 @@ const router = Router();
 router.get('/', eventController.listPublicEvents);
 
 router.use(requireAuth);
+
+router.get('/mine', requireRole(ROLES.CLIENT), eventController.listMyRegistrations);
+router.get(
+  '/teaching',
+  requireRole(ROLES.INSTRUCTOR, ROLES.ADMIN),
+  eventController.listTeachingEvents
+);
 
 router.get('/admin', requireRole(ROLES.ADMIN), eventController.listAdminEvents);
 router.post(
@@ -54,6 +62,13 @@ router.post(
   validate(eventRegistrationSchema),
   validate(forceQuerySchema, 'query'),
   eventController.registerRider
+);
+router.post(
+  '/:id/registrations/:registrationId/refund',
+  requireRole(ROLES.ADMIN),
+  validate(eventRegistrationIdParamSchema, 'params'),
+  validate(recordStageRefundSchema),
+  eventController.recordStageRefund
 );
 router.post(
   '/:id/assign-horses',

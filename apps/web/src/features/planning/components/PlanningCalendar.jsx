@@ -11,6 +11,7 @@ import {
   planningSlotWindow,
   toCalendarEvent,
 } from '@/features/planning/calendarTheme.js';
+import { clubTimeZonePlugin } from '@/features/planning/clubTimeZone.js';
 
 const SCOPE_OPTIONS = [
   { id: 'mine', label: 'Mon planning' },
@@ -21,7 +22,7 @@ const TIME_FORMAT = { hour: '2-digit', minute: '2-digit', hour12: false };
 
 const DAY_HEADER_FORMAT = { weekday: 'short', day: 'numeric', month: 'numeric' };
 
-const PLUGINS = [dayGridPlugin, timeGridPlugin];
+const PLUGINS = [dayGridPlugin, timeGridPlugin, clubTimeZonePlugin];
 
 const HEADER_TOOLBAR = {
   left: 'prev,next today',
@@ -93,9 +94,11 @@ export function PlanningCalendar({
       ) : null}
 
       <div className="equime-fc-wrap overflow-x-auto rounded-xl border border-border-on-card bg-card p-3 md:p-4">
+        <p className="mb-3 text-sm text-muted-on-card">Horaires de Marseille</p>
         <FullCalendar
           plugins={PLUGINS}
           locale={frLocale}
+          timeZone="Europe/Paris"
           firstDay={1}
           initialView="timeGridWeek"
           headerToolbar={HEADER_TOOLBAR}

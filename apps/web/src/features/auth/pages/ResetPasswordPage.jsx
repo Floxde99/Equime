@@ -1,8 +1,8 @@
-import { PASSWORD_POLICY, resetPasswordSchema } from '@equime/shared';
+import { PASSWORD_POLICY, resetPasswordFormSchema } from '@equime/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 
 import { resetPassword } from '../api.js';
 
@@ -11,27 +11,38 @@ import { Button } from '@/components/ui/button.jsx';
 import { Field } from '@/components/ui/field.jsx';
 import { Input } from '@/components/ui/input.jsx';
 
-/** Réinitialisation effective — le token arrive par le lien email (?token=…). */
+const validateReset = zodResolver(resetPasswordFormSchema);
+
+/** Les liens déjà envoyés avec `?token=` restent valides jusqu'à leur expiration. */
 export function ResetPasswordPage() {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token') ?? '';
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const token =
+    new URLSearchParams(hash.slice(1)).get('token') ??
+    new URLSearchParams(search).get('token') ??
+    '';
   const [done, setDone] = useState(false);
   const [serverError, setServerError] = useState(null);
+  const confirmationRef = useRef(null);
+
+  useEffect(() => {
+    if (done && document.activeElement === document.body) confirmationRef.current?.focus();
+  }, [done]);
 
   const {
     register: field,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm({
-    resolver: zodResolver(resetPasswordSchema),
-    defaultValues: { token },
+    resolver: (values, context, options) => validateReset({ ...values, token }, context, options),
   });
 
   async function onSubmit(values) {
     setServerError(null);
     try {
-      await resetPassword(values);
+      await resetPassword({ token: values.token, password: values.password });
       setDone(true);
+      navigate({ pathname }, { replace: true });
     } catch (err) {
       setServerError(err.message);
     }
@@ -43,7 +54,7 @@ export function ResetPasswordPage() {
 
       {done ? (
         <>
-          <Alert variant="success" className="mt-6">
+          <Alert ref={confirmationRef} variant="success" className="mt-6" tabIndex={-1}>
             Mot de passe mis à jour. Vous pouvez vous connecter.
           </Alert>
           <p className="mt-6 text-center font-sans text-sm">
@@ -77,9 +88,28 @@ export function ResetPasswordPage() {
             />
           </Field>
 
+          <Field
+            label="Confirmer le nouveau mot de passe"
+            htmlFor="confirm-password"
+            error={errors.confirmPassword?.message}
+          >
+            <Input
+              id="confirm-password"
+              type="password"
+              autoComplete="new-password"
+              invalid={!!errors.confirmPassword}
+              {...field('confirmPassword')}
+            />
+          </Field>
+
           <Button type="submit" loading={isSubmitting} disabled={!token} className="w-full">
             Mettre à jour
           </Button>
+          <p className="text-center font-sans text-sm">
+            <Link to="/mot-de-passe-oublie" className="underline underline-offset-2">
+              Demander un nouveau lien
+            </Link>
+          </p>
         </form>
       )}
     </>

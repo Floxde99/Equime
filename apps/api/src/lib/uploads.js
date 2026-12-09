@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { fileTypeFromBuffer } from 'file-type';
@@ -38,8 +38,25 @@ export const riderDocumentUpload = multer({
 export const horsePhotoUpload = riderDocumentUpload;
 
 /**
+ * Supprime les certificats médicaux téléversés avant la minimisation (ADR 010).
+ * Idempotent : sans dossier, rien à faire. Appelé au démarrage de l'API, pour
+ * que chaque instance se mette en conformité à son premier déploiement.
+ *
+ * @returns {Promise<boolean>} `true` si des fichiers existaient
+ */
+export async function purgeLegacyMedicalFiles() {
+  const dir = path.join(env.UPLOAD_DIR, 'riders', 'medical_certificate');
+  const existed = await stat(dir).then(
+    () => true,
+    () => false
+  );
+  if (existed) await rm(dir, { recursive: true, force: true });
+  return existed;
+}
+
+/**
  * @param {Express.Multer.File} file
- * @param {'medical_certificate' | 'license'} docType
+ * @param {'license'} docType
  */
 export async function persistRiderDocument(file, docType) {
   if (!file?.buffer) throw AppError.badRequest('Fichier manquant');
@@ -58,7 +75,13 @@ export async function persistRiderDocument(file, docType) {
 
   const filename = `${randomUUID()}.${ext}`;
   const absolutePath = path.join(dir, filename);
-  await writeFile(absolutePath, file.buffer);
+  try {
+    await writeFile(absolutePath, file.buffer);
+  } catch (error) {
+    // Une écriture interrompue peut avoir créé un fichier partiel ; compensation au mieux.
+    await unlink(absolutePath).catch(() => {});
+    throw error;
+  }
 
   return {
     relativePath: path.posix.join('riders', docType, filename),
@@ -86,7 +109,12 @@ export async function persistHorsePhoto(file) {
 
   const filename = `${randomUUID()}.webp`;
   const absolutePath = path.join(dir, filename);
-  await writeFile(absolutePath, webp);
+  try {
+    await writeFile(absolutePath, webp);
+  } catch (error) {
+    await unlink(absolutePath).catch(() => {});
+    throw error;
+  }
 
   return {
     relativePath: path.posix.join('horses', filename),

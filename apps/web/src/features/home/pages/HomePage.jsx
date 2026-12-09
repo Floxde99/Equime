@@ -15,9 +15,10 @@ import { fetchPublicCourses, subscribeNewsletter } from '@/features/home/api.js'
 import { LegalLinks } from '@/features/legal/components/LegalLinks.jsx';
 import { clubContact } from '@/lib/clubContact.js';
 import { onInPageAnchorClick } from '@/lib/inPageScroll.js';
-import { formatEuroCents, formatEventPrice, formatMonthlyPlanPrice } from '@/lib/money.js';
+import { formatEuroCents, formatEventPrice } from '@/lib/money.js';
 import {
   formatCourseHours,
+  formatEventDate,
   formatSessionsPerWeek,
   isRedundantPlanDescription,
 } from '@/lib/publicSchedule.js';
@@ -38,25 +39,6 @@ const PROGRAMS = [
     title: 'Poney club',
     src: '/images/programme-poney.webp',
     text: 'Éveil, premier galop et concours poney : un parcours pensé pour les plus jeunes.',
-  },
-];
-
-const SHOWCASE_EVENTS = [
-  {
-    id: 'showcase-printemps',
-    title: 'Stage de printemps',
-    startAt: '2026-06-15T09:00:00',
-    location: 'Grand manège',
-    description: 'Cinq jours de travail à pied et monté, tous niveaux.',
-    priceCents: 15000,
-  },
-  {
-    id: 'showcase-derby',
-    title: 'Spring Hunter Derby',
-    startAt: '2026-09-02T10:00:00',
-    location: 'Carrière d’honneur',
-    description: 'Épreuve club ouverte aux cavaliers du centre.',
-    priceCents: 800,
   },
 ];
 
@@ -103,7 +85,7 @@ export function HomePage() {
     queryKey: ['public-courses'],
     queryFn: fetchPublicCourses,
   });
-  const events = apiEvents.length > 0 ? apiEvents.slice(0, 2) : SHOWCASE_EVENTS;
+  const events = apiEvents.slice(0, 2);
 
   return (
     <div className="flex min-h-screen flex-col bg-card text-on-card">
@@ -111,12 +93,12 @@ export function HomePage() {
       <header className="sticky top-0 z-40 border-b border-border-on-card bg-card">
         <nav
           aria-label="Navigation principale"
-          className="mx-auto grid w-full max-w-7xl grid-cols-[1fr_auto_1fr] items-center px-8 py-5"
+          className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-5 xl:grid xl:grid-cols-[1fr_auto_1fr] xl:px-8"
         >
           <Link to="/" className="justify-self-start">
             <BrandLockup tone="light" showMark={false} />
           </Link>
-          <ul className="hidden items-center gap-8 font-sans text-sm text-muted-on-card md:flex">
+          <ul className="hidden items-center gap-8 font-sans text-sm text-muted-on-card xl:flex">
             <li>
               <InPageLink href="#contenu" className="hover:text-on-card">
                 Accueil
@@ -153,15 +135,16 @@ export function HomePage() {
               </InPageLink>
             </li>
           </ul>
-          <div className="flex items-center justify-end gap-4">
+          <div className="flex items-center justify-end gap-2 sm:gap-4">
             <Link
               to="/login"
-              className="hidden font-sans text-sm font-medium text-on-card hover:text-primary sm:inline"
+              className="font-sans text-sm font-medium text-on-card hover:text-primary"
             >
               Connexion
             </Link>
-            <Link to="/register" className={joinClass}>
-              Nous rejoindre
+            <Link to="/register" className={cn(joinClass, 'px-4 sm:px-6')}>
+              <span className="sm:hidden">S’inscrire</span>
+              <span className="hidden sm:inline">Nous rejoindre</span>
             </Link>
           </div>
         </nav>
@@ -234,7 +217,7 @@ export function HomePage() {
         <section id="formules" className="scroll-mt-24 bg-paper px-8 py-24">
           <div className="mx-auto max-w-7xl">
             <p className="font-sans text-xs font-semibold uppercase tracking-[0.22em] text-muted-on-card">
-              Abonnements
+              Engagements par cavalier
             </p>
             <h2 className="mt-3 font-display text-4xl text-on-card md:text-5xl">Nos formules</h2>
             <QueryState
@@ -250,14 +233,43 @@ export function HomePage() {
               ) : (
                 <ul className="mt-14 grid gap-8 md:grid-cols-3">
                   {(plansQuery.data ?? []).map((plan) => (
-                    <li key={plan.id} className="border border-border-on-card bg-card p-8">
+                    <li
+                      key={plan.id}
+                      className="min-w-0 wrap-anywhere border border-border-on-card bg-card p-8"
+                    >
                       <h3 className="font-display text-2xl text-on-card">{plan.name}</h3>
-                      <p className="mt-3 font-sans text-3xl font-semibold text-on-card">
-                        {formatMonthlyPlanPrice(plan.priceCents)}
-                      </p>
                       <p className="mt-2 font-sans text-sm text-muted-on-card">
                         {formatSessionsPerWeek(plan.sessionsPerWeek)}
                       </p>
+                      <ul className="mt-4 space-y-4">
+                        {plan.offers.map((offer) => (
+                          <li key={offer.id} className="border-t border-border-on-card pt-3">
+                            <p className="font-sans text-sm font-semibold">
+                              {offer.seasonName} ·{' '}
+                              {offer.period ? 'Trimestre ' + offer.period : 'Forfait annuel'}
+                            </p>
+                            <p className="mt-2 font-sans text-2xl font-semibold">
+                              {formatEuroCents(offer.priceCents)} par cavalier
+                            </p>
+                            <p className="mt-1 font-sans text-sm text-muted-on-card">
+                              {offer.sessionCount} séances · du{' '}
+                              {new Date(offer.startsOn + 'T12:00:00Z').toLocaleDateString('fr-FR', {
+                                timeZone: 'Europe/Paris',
+                              })}{' '}
+                              au{' '}
+                              {new Date(offer.endsOn + 'T12:00:00Z').toLocaleDateString('fr-FR', {
+                                timeZone: 'Europe/Paris',
+                              })}
+                            </p>
+                            <p className="mt-1 font-sans text-sm text-muted-on-card">
+                              {offer.period
+                                ? 'Engagement au trimestre.'
+                                : 'Engagement annuel, payable en trois ou dix fois.'}{' '}
+                              Hors vacances scolaires.
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
                       {plan.description &&
                       !isRedundantPlanDescription(plan.description, plan.sessionsPerWeek) ? (
                         <p className="mt-4 font-sans text-sm leading-relaxed text-muted-on-card">
@@ -332,7 +344,9 @@ export function HomePage() {
                             </span>
                           </p>
                           <div className="min-w-0">
-                            <h3 className="font-display text-2xl text-on-card">{course.title}</h3>
+                            <h3 className="wrap-anywhere font-display text-2xl text-on-card">
+                              {course.title}
+                            </h3>
                             <p className="mt-2 font-sans text-sm text-muted-on-card">
                               {SPACE_TYPE_LABELS[course.type] ?? course.type}
                               {' — '}
@@ -433,40 +447,60 @@ export function HomePage() {
               </Link>
             </div>
             <QueryState isPending={isPending} isError={isError} error={error} onRetry={refetch}>
-              <ul className="divide-y divide-border-on-card border-y border-border-on-card">
-                {events.map((event) => {
-                  const { day, month } = formatEventDate(event.startAt);
-                  const priceLabel = formatEventPrice(event.priceCents ?? 0);
-                  return (
-                    <li
-                      key={event.id}
-                      className="flex flex-col gap-6 py-8 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex min-w-0 items-start gap-8">
-                        <p className="w-16 shrink-0 text-center">
-                          <span className="block font-display text-3xl text-on-card">{day}</span>
-                          <span className="block font-sans text-xs font-semibold uppercase tracking-[0.16em] text-muted-on-card">
-                            {month}
-                          </span>
-                        </p>
-                        <div className="min-w-0">
-                          <h3 className="font-display text-2xl text-on-card">{event.title}</h3>
-                          <p className="mt-2 max-w-xl font-sans text-sm text-muted-on-card">
-                            {event.location || 'Centre Equime'}
-                            {event.description ? ` — ${event.description}` : ''}
+              {events.length === 0 ? (
+                <p className="font-sans text-sm text-muted-on-card">
+                  Aucun événement n&apos;est programmé pour le moment. Revenez consulter le
+                  calendrier.
+                </p>
+              ) : (
+                <ul className="divide-y divide-border-on-card border-y border-border-on-card">
+                  {events.map((event) => {
+                    const { day, month } = formatEventDate(event.startAt);
+                    const priceLabel =
+                      Number.isInteger(event.priceCents) &&
+                      event.priceCents >= 0 &&
+                      event.priceCents <= 1_000_000
+                        ? formatEventPrice(event.priceCents)
+                        : 'Tarif à confirmer auprès du club';
+                    return (
+                      <li
+                        key={event.id}
+                        className="flex flex-col gap-6 py-8 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex min-w-0 items-start gap-8">
+                          <p className="w-16 shrink-0 text-center">
+                            <span className="block font-display text-3xl text-on-card">{day}</span>
+                            <span className="block font-sans text-xs font-semibold uppercase tracking-[0.16em] text-muted-on-card">
+                              {month}
+                            </span>
                           </p>
-                          <p className="mt-2 font-sans text-sm font-semibold text-on-card">
-                            {priceLabel}
-                          </p>
+                          <div className="min-w-0">
+                            <h3 className="wrap-anywhere font-display text-2xl text-on-card">
+                              {event.title}
+                            </h3>
+                            <p className="mt-2 max-w-xl font-sans text-sm text-muted-on-card">
+                              {event.location || 'Centre Equime'}
+                              {event.description ? ` — ${event.description}` : ''}
+                            </p>
+                            <p className="mt-2 font-sans text-sm font-semibold text-on-card">
+                              {priceLabel}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                      <Link to="/register" className={cn(outlineLightClass, 'shrink-0')}>
-                        S&apos;inscrire
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
+                        {event.registrationOpen === true ? (
+                          <Link to="/register" className={cn(outlineLightClass, 'shrink-0')}>
+                            S&apos;inscrire
+                          </Link>
+                        ) : (
+                          <p className="max-w-sm text-sm text-muted-on-card">
+                            {event.registrationNotice ?? 'Inscriptions à confirmer auprès du club.'}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </QueryState>
           </div>
         </section>
@@ -595,15 +629,6 @@ export function HomePage() {
       </footer>
     </div>
   );
-}
-
-/** @param {string} iso */
-function formatEventDate(iso) {
-  const date = new Date(iso);
-  return {
-    day: date.toLocaleDateString('fr-FR', { day: '2-digit' }),
-    month: date.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '').toUpperCase(),
-  };
 }
 
 /**

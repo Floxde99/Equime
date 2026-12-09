@@ -146,5 +146,6 @@ export const NOTIFICATION_TYPES = Object.freeze({
   COURSE_ENROLLED: 'course_enrolled',
   COURSE_CANCELLED: 'course_cancelled',
   RIDER_ABSENCE: 'rider_absence',
+  HORSE_ASSIGNMENT_ATTENTION: 'horse_assignment_attention',
 });
 export const NOTIFICATION_TYPE_VALUES = values(NOTIFICATION_TYPES);

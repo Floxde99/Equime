@@ -8,7 +8,11 @@ import {
 const PURPOSES = [
   ['Comptes et authentification', 'Identité, email, mot de passe (haché), rôle', 'Contrat'],
   ['Familles et cavaliers', 'Identité, date de naissance, niveau', 'Contrat'],
-  ['Dossier administratif', 'Certificat médical, licence', 'Consentement explicite'],
+  [
+    'Dossier administratif',
+    'Validité déclarée du certificat médical ou du questionnaire de santé, licence',
+    'Obligation légale (Code du sport) et contrat',
+  ],
   ['Planning, présences, chevaux', 'Inscriptions, présences, affinités', 'Contrat'],
   ['Facturation', 'Coordonnées, factures, statut de paiement', 'Obligation légale et contrat'],
   ['Messagerie, incidents, bénévolat', 'Contenus saisis', 'Contrat, intérêt légitime (sécurité)'],
@@ -19,7 +23,7 @@ const PURPOSES = [
 /** Durées de conservation — source : docs/rgpd.md §6. */
 const RETENTION = [
   ['Compte actif', 'Durée de la relation'],
-  ['Certificats médicaux', 'Saison sportive + 1 an'],
+  ['Déclarations médicales et licences', 'Saison sportive + 1 an'],
   ['Factures et pièces comptables', '10 ans (Code de commerce)'],
   ['Journaux techniques', '12 mois glissants'],
   ['Newsletter', 'Jusqu’à la désinscription'],
@@ -70,9 +74,10 @@ export function PrivacyPage() {
               </table>
             </div>
             <p>
-              Le certificat médical est une donnée de santé : il n’est téléversé qu’après un
-              consentement explicite, que vous pouvez retirer à tout moment. Sans ce consentement,
-              aucun fichier médical n’est traité.
+              Aucun document médical n’est collecté en ligne. Vous attestez sur l’honneur disposer
+              d’un certificat médical valide (ou, pour un mineur, avoir rempli le questionnaire de
+              santé) et vous présentez l’original au club. Seules la date de validité et la décision
+              du club sont enregistrées.
             </p>
           </LegalSection>
 

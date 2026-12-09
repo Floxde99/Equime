@@ -1,5 +1,8 @@
 // @ts-check
+import { AppError } from '../lib/appError.js';
 import * as billingService from '../services/billingService.js';
+import { listFinancialEvents } from '../services/financialJournal.js';
+import { exportFinancialMovementsCsv as exportMovements } from '../services/financialMovementService.js';
 import { runCompatibilityAudit } from '../services/horseAssignment.js';
 
 /** @param {import('express').Request} _req @param {import('express').Response} res */
@@ -57,9 +60,10 @@ export async function createInvoice(req, res) {
 }
 
 /** @param {import('express').Request} _req @param {import('express').Response} res */
-export async function generateSubscriptionInvoices(_req, res) {
-  const result = await billingService.generateSubscriptionInvoices();
-  res.json(result);
+export function generateSubscriptionInvoices() {
+  throw AppError.gone(
+    'La facturation mensuelle est retirée. Créez les engagements saisonniers des cavaliers pour obtenir leur facture familiale.'
+  );
 }
 
 /** @param {import('express').Request} _req @param {import('express').Response} res */
@@ -74,6 +78,12 @@ export async function getAdminInvoice(req, res) {
   res.json({ invoice });
 }
 
+export async function getAdminInvoiceHistory(req, res) {
+  const history = await listFinancialEvents(req.params.id, req.query);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(history);
+}
+
 /**
  * @param {import('express').Response} res
  * @param {{ buffer: Buffer, filename: string }} pdf
@@ -83,6 +93,25 @@ function sendInvoicePdf(res, pdf) {
   res.setHeader('Content-Length', String(pdf.buffer.length));
   res.setHeader('Content-Disposition', `attachment; filename="${pdf.filename}"`);
   res.send(pdf.buffer);
+}
+
+/** @param {import('express').Request} req @param {import('express').Response} res */
+export async function exportInvoicesCsv(req, res) {
+  const { csv, filename } = await billingService.exportInvoicesCsv(
+    /** @type {{ from: Date, to: Date }} */ (/** @type {unknown} */ (req.query))
+  );
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(csv);
+}
+
+export async function exportFinancialMovementsCsv(req, res) {
+  const { csv, filename } = await exportMovements(req.query);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(csv);
 }
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
@@ -99,13 +128,13 @@ export async function downloadClientInvoicePdf(req, res) {
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
 export async function sendInvoice(req, res) {
-  const invoice = await billingService.sendInvoice(req.params.id);
+  const invoice = await billingService.sendInvoice(req.params.id, req.user.id);
   res.json({ invoice });
 }
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
 export async function remindInvoice(req, res) {
-  const invoice = await billingService.remindInvoice(req.params.id);
+  const invoice = await billingService.remindInvoice(req.params.id, req.user.id);
   res.json({ invoice });
 }
 
@@ -134,25 +163,20 @@ export async function listPublicPlans(_req, res) {
 }
 
 /** GET /api/v1/client/family/subscription */
-export async function getFamilySubscription(req, res) {
-  const subscription = await billingService.getFamilySubscription(req.user.id);
-  res.json({ subscription });
+export function getFamilySubscription() {
+  throw AppError.gone('Consultez les engagements individuels dans /client/family/contracts.');
 }
 
 /** POST /api/v1/client/family/subscription */
-export async function subscribeFamilyPlan(req, res) {
-  const subscription = await billingService.subscribeFamilyPlan(
-    req.user.id,
-    req.body.subscriptionPlanId
+export function subscribeFamilyPlan() {
+  throw AppError.gone(
+    'La souscription familiale mensuelle est retirée. Choisissez un engagement par cavalier dans votre compte.'
   );
-  res.status(201).json({ subscription });
 }
 
 /** PATCH /api/v1/admin/families/:id/subscription */
-export async function adminChangeFamilySubscription(req, res) {
-  const subscription = await billingService.adminChangeFamilySubscription(
-    req.params.id,
-    req.body.subscriptionPlanId
+export function adminChangeFamilySubscription() {
+  throw AppError.gone(
+    'Le quota familial mensuel est retiré. Gérez les engagements des cavaliers depuis la fiche famille.'
   );
-  res.json({ subscription });
 }

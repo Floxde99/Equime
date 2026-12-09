@@ -1,0 +1,125 @@
+{
+  "recordedAt": "2026-12-07T16:01:47.322Z",
+  "chromium": "157.0.8103.52",
+  "viewport": {
+    "width": 375,
+    "height": 812
+  },
+  "network": {
+    "offline": false,
+    "latency": 150,
+    "downloadThroughput": 200000,
+    "uploadThroughput": 93750
+  },
+  "coldPublic": {
+    "visibleMs": 2138,
+    "requests": 35,
+    "transferBytes": 377212,
+    "cacheHits": 0,
+    "bytesByKind": {
+      "js": 158427,
+      "api": 7878,
+      "other": 210907
+    },
+    "largestAssets": [
+      {
+        "path": "/assets/index-B_IcV74c.js",
+        "transferBytes": 53735
+      },
+      {
+        "path": "/assets/src-BdPwmVKg.js",
+        "transferBytes": 30558
+      },
+      {
+        "path": "/assets/chunk-Z7SQORRT-DS8gvhXJ.js",
+        "transferBytes": 30550
+      },
+      {
+        "path": "/assets/cormorant-garamond-latin-600-italic-DCuhXWyK.woff2",
+        "transferBytes": 24084
+      },
+      {
+        "path": "/assets/cormorant-garamond-latin-600-normal-Co1r35X9.woff2",
+        "transferBytes": 23696
+      }
+    ]
+  },
+  "warmPublic": {
+    "visibleMs": 1586,
+    "requests": 37,
+    "transferBytes": 91693,
+    "cacheHits": 0,
+    "bytesByKind": {
+      "js": 5700,
+      "api": 1261,
+      "other": 84732
+    },
+    "largestAssets": [
+      {
+        "path": "/assets/index-B_IcV74c.js",
+        "transferBytes": 300
+      },
+      {
+        "path": "/assets/utils-BO-cnXYm.js",
+        "transferBytes": 300
+      },
+      {
+        "path": "/assets/query-C5wGkLm2.js",
+        "transferBytes": 300
+      },
+      {
+        "path": "/assets/useQuery-DXIftZrv.js",
+        "transferBytes": 300
+      },
+      {
+        "path": "/assets/chunk-Z7SQORRT-DS8gvhXJ.js",
+        "transferBytes": 300
+      }
+    ]
+  },
+  "firstPlanning": {
+    "visibleMs": 1523,
+    "requests": 9,
+    "transferBytes": 91440,
+    "cacheHits": 0,
+    "bytesByKind": {
+      "js": 72868,
+      "api": 4212,
+      "other": 14360
+    },
+    "largestAssets": [
+      {
+        "path": "/assets/PlanningCalendar-CqCDJVpA.js",
+        "transferBytes": 67355
+      },
+      {
+        "path": "/assets/outfit-latin-700-normal-Cu9v6i1X.woff2",
+        "transferBytes": 14360
+      },
+      {
+        "path": "/assets/ClientPlanningPage-BicARc_P.js",
+        "transferBytes": 2527
+      },
+      {
+        "path": "/assets/select-Djv8OnOr.js",
+        "transferBytes": 1275
+      },
+      {
+        "path": "/assets/page-header-DOSWToGx.js",
+        "transferBytes": 920
+      }
+    ]
+  },
+  "repeatPlanning": {
+    "visibleMs": 271,
+    "requests": 1,
+    "transferBytes": 778,
+    "cacheHits": 0,
+    "bytesByKind": {
+      "js": 0,
+      "api": 778,
+      "other": 0
+    },
+    "largestAssets": []
+  }
+}

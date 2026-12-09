@@ -3,8 +3,15 @@
  * Service cavaliers — CRUD famille, documents, affinités (EPIC 2).
  */
 import { AppError } from '../lib/appError.js';
-import { assertRiderInFamily, getFamilyIdForUser } from '../lib/family.js';
+import {
+  assertRiderInFamily,
+  getFamilyIdForUser,
+  lockActiveFamily,
+  lockAdminRider,
+  lockFamilyRider,
+} from '../lib/family.js';
 import { prisma } from '../lib/prisma.js';
+import { compensateRiderDocument } from '../lib/riderFiles.js';
 import { deleteStoredFile, persistRiderDocument } from '../lib/uploads.js';
 
 const RIDER_SELECT = {
@@ -20,7 +27,7 @@ const RIDER_SELECT = {
   licenseRejectionReason: true,
   licenseExpiresAt: true,
   licenseNumber: true,
-  medicalConsentAt: true,
+  medicalDeclaredAt: true,
   createdAt: true,
   updatedAt: true,
 };
@@ -42,10 +49,9 @@ export async function listFamilyRiders(userId) {
  * @param {{ firstName: string, lastName: string, birthdate: Date, level: string }} input
  */
 export async function createRider(userId, input) {
-  const familyId = await getFamilyIdForUser(userId);
-  return prisma.rider.create({
-    data: { familyId, ...input },
-    select: RIDER_SELECT,
+  return prisma.$transaction(async (tx) => {
+    const familyId = await lockActiveFamily(tx, userId);
+    return tx.rider.create({ data: { familyId, ...input }, select: RIDER_SELECT });
   });
 }
 
@@ -55,9 +61,11 @@ export async function createRider(userId, input) {
  * @param {Partial<{ firstName: string, lastName: string, birthdate: Date, level: string }>} input
  */
 export async function updateRider(userId, riderId, input) {
-  const familyId = await getFamilyIdForUser(userId);
-  await assertRiderInFamily(riderId, familyId);
-  return prisma.rider.update({ where: { id: riderId }, data: input, select: RIDER_SELECT });
+  return prisma.$transaction(async (tx) => {
+    const familyId = await lockActiveFamily(tx, userId);
+    await lockFamilyRider(tx, riderId, familyId);
+    return tx.rider.update({ where: { id: riderId }, data: input, select: RIDER_SELECT });
+  });
 }
 
 /**
@@ -65,68 +73,99 @@ export async function updateRider(userId, riderId, input) {
  * @param {string} riderId
  */
 export async function deleteRider(userId, riderId) {
-  const familyId = await getFamilyIdForUser(userId);
-  const rider = await prisma.rider.findFirst({
-    where: { id: riderId, familyId },
-    select: { id: true, medicalCertificateUrl: true, licenseUrl: true },
-  });
-  if (!rider) throw AppError.notFound('Cavalier introuvable');
-
-  const enrollments = await prisma.courseEnrollment.count({ where: { riderId } });
-  if (enrollments > 0) {
-    throw AppError.conflict('Impossible de supprimer un cavalier inscrit à des cours');
+  let file;
+  try {
+    file = await prisma.$transaction(async (tx) => {
+      const familyId = await lockActiveFamily(tx, userId);
+      const rider = await lockFamilyRider(tx, riderId, familyId);
+      if (await tx.riderContract.count({ where: { riderId } }))
+        throw AppError.conflict(
+          'Ce cavalier possède des contrats conservés pour le suivi ; contactez le secrétariat'
+        );
+      if (await tx.courseEnrollment.count({ where: { riderId } }))
+        throw AppError.conflict('Impossible de supprimer un cavalier inscrit à des cours');
+      await tx.rider.delete({ where: { id: riderId } });
+      return rider.licenseUrl;
+    });
+  } catch (error) {
+    if (error?.code === 'P2003')
+      throw AppError.conflict('Ce cavalier est encore lié à des données métier');
+    throw error;
   }
-
-  await prisma.rider.delete({ where: { id: riderId } });
-  await deleteStoredFile(rider.medicalCertificateUrl);
-  await deleteStoredFile(rider.licenseUrl);
+  await deleteStoredFile(file);
 }
 
 /**
+ * Téléversement de la licence par la famille (seul justificatif stocké).
+ *
  * @param {string} userId
  * @param {string} riderId
- * @param {'medical_certificate' | 'license'} docType
+ * @param {'license'} _docType
  * @param {Express.Multer.File} file
- * @param {{ medicalConsent?: boolean, expiresAt: Date }} fields
+ * @param {{ expiresAt: Date }} fields
  */
-export async function uploadRiderDocument(userId, riderId, docType, file, fields) {
-  const familyId = await getFamilyIdForUser(userId);
-  const rider = await assertRiderInFamily(riderId, familyId);
-
-  if (docType === 'medical_certificate' && !fields.medicalConsent) {
-    throw AppError.badRequest('Le consentement explicite est requis pour le certificat médical');
+export async function uploadRiderDocument(userId, riderId, _docType, file, fields) {
+  let newPath;
+  let result;
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      const familyId = await lockActiveFamily(tx, userId);
+      const rider = await lockFamilyRider(tx, riderId, familyId);
+      newPath = (await persistRiderDocument(file, 'license')).relativePath;
+      const updated = await tx.rider.update({
+        where: { id: riderId },
+        data: {
+          licenseUrl: newPath,
+          licenseStatus: 'pending',
+          licenseRejectionReason: null,
+          licenseExpiresAt: fields.expiresAt,
+        },
+        select: RIDER_SELECT,
+      });
+      return { updated, previousPath: rider.licenseUrl };
+    });
+  } catch (error) {
+    await compensateRiderDocument(riderId, newPath);
+    throw error;
   }
+  await deleteStoredFile(result.previousPath);
+  return result.updated;
+}
 
-  const { relativePath } = await persistRiderDocument(file, docType);
-  const urlField = docType === 'medical_certificate' ? 'medicalCertificateUrl' : 'licenseUrl';
-  const statusField =
-    docType === 'medical_certificate' ? 'medicalCertificateStatus' : 'licenseStatus';
-  const expiresField =
-    docType === 'medical_certificate' ? 'medicalCertificateExpiresAt' : 'licenseExpiresAt';
-  const previousPath = rider[urlField];
-
-  const updated = await prisma.rider.update({
-    where: { id: riderId },
-    data: {
-      [urlField]: relativePath,
-      [statusField]: 'pending',
-      [expiresField]: fields.expiresAt,
-      ...(docType === 'medical_certificate' ? { medicalConsentAt: new Date() } : {}),
-    },
-    select: RIDER_SELECT,
+/**
+ * Déclaration du certificat médical (majeur) ou du questionnaire de santé
+ * (mineur) par la famille. Aucun fichier : le club n'héberge pas de donnée de
+ * santé (ADR 010) et vérifie l'original avant de valider (US-9.3).
+ *
+ * @param {string} userId
+ * @param {string} riderId
+ * @param {{ expiresAt: Date }} fields
+ */
+export async function declareMedicalCertificate(userId, riderId, fields) {
+  return prisma.$transaction(async (tx) => {
+    const familyId = await lockActiveFamily(tx, userId);
+    const rider = await lockFamilyRider(tx, riderId, familyId);
+    if (!rider.birthdate)
+      throw AppError.conflict('Renseignez la date de naissance avant une déclaration de santé');
+    return tx.rider.update({
+      where: { id: riderId },
+      data: {
+        medicalCertificateStatus: 'pending',
+        medicalCertificateRejectionReason: null,
+        medicalCertificateExpiresAt: fields.expiresAt,
+        medicalDeclaredAt: new Date(),
+      },
+      select: RIDER_SELECT,
+    });
   });
-
-  await deleteStoredFile(previousPath);
-  return updated;
 }
 
 /**
  * @param {string} userId
  * @param {string} riderId
- * @param {'medical_certificate' | 'license'} docType
  * @param {'client' | 'admin'} role
  */
-export async function getRiderDocumentPath(userId, riderId, docType, role) {
+export async function getRiderDocumentPath(userId, riderId, role) {
   const rider = await prisma.rider.findUnique({
     where: { id: riderId },
     include: { family: { select: { userId: true } } },
@@ -137,11 +176,8 @@ export async function getRiderDocumentPath(userId, riderId, docType, role) {
     throw AppError.forbidden();
   }
 
-  const relativePath =
-    docType === 'medical_certificate' ? rider.medicalCertificateUrl : rider.licenseUrl;
-  if (!relativePath) throw AppError.notFound('Document introuvable');
-
-  return relativePath;
+  if (!rider.licenseUrl) throw AppError.notFound('Document introuvable');
+  return rider.licenseUrl;
 }
 
 /**
@@ -165,17 +201,17 @@ export async function listRiderAffinities(userId, riderId) {
  * @param {string} affinity
  */
 export async function upsertRiderAffinity(userId, riderId, horseId, affinity) {
-  const familyId = await getFamilyIdForUser(userId);
-  await assertRiderInFamily(riderId, familyId);
-
-  const horse = await prisma.horse.findUnique({ where: { id: horseId } });
-  if (!horse) throw AppError.notFound('Cheval introuvable');
-
-  return prisma.horseAffinity.upsert({
-    where: { riderId_horseId: { riderId, horseId } },
-    create: { riderId, horseId, affinity },
-    update: { affinity },
-    include: { horse: { select: { id: true, name: true, status: true, photoUrl: true } } },
+  return prisma.$transaction(async (tx) => {
+    const familyId = await lockActiveFamily(tx, userId);
+    await lockFamilyRider(tx, riderId, familyId);
+    const horse = await tx.horse.findUnique({ where: { id: horseId } });
+    if (!horse) throw AppError.notFound('Cheval introuvable');
+    return tx.horseAffinity.upsert({
+      where: { riderId_horseId: { riderId, horseId } },
+      create: { riderId, horseId, affinity },
+      update: { affinity },
+      include: { horse: { select: { id: true, name: true, status: true, photoUrl: true } } },
+    });
   });
 }
 
@@ -202,6 +238,7 @@ const PENDING_DOC_SELECT = {
 export async function listPendingDocuments() {
   return prisma.rider.findMany({
     where: {
+      family: { user: { anonymizedAt: null } },
       OR: [{ medicalCertificateStatus: 'pending' }, { licenseStatus: 'pending' }],
     },
     select: PENDING_DOC_SELECT,
@@ -216,7 +253,7 @@ export async function listPendingDocuments() {
  */
 export async function listRidersMissingLicense() {
   return prisma.rider.findMany({
-    where: { licenseStatus: 'missing' },
+    where: { licenseStatus: 'missing', family: { user: { anonymizedAt: null } } },
     select: PENDING_DOC_SELECT,
     orderBy: { lastName: 'asc' },
   });
@@ -227,8 +264,7 @@ export async function listRidersMissingLicense() {
  * Contrairement à l'upload famille (`uploadRiderDocument`), le statut passe
  * directement à `approved` : l'admin est déjà l'autorité de validation, un
  * second passage par la file de relecture n'apporterait rien. Réservé à la
- * licence — le certificat médical requiert le consentement RGPD explicite de
- * la famille, qu'un admin ne peut pas donner à sa place.
+ * licence — le certificat médical n'est jamais stocké (ADR 010).
  *
  * @param {string} adminId
  * @param {string} riderId
@@ -236,30 +272,34 @@ export async function listRidersMissingLicense() {
  * @param {{ expiresAt: Date, licenseNumber?: string }} fields
  */
 export async function adminUploadLicense(adminId, riderId, file, fields) {
-  const rider = await prisma.rider.findUnique({ where: { id: riderId } });
-  if (!rider) throw AppError.notFound('Cavalier introuvable');
+  let newPath;
+  let result;
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      const rider = await lockAdminRider(tx, riderId);
+      newPath = (await persistRiderDocument(file, 'license')).relativePath;
+      const updated = await tx.rider.update({
+        where: { id: riderId },
+        data: {
+          licenseUrl: newPath,
+          licenseStatus: 'approved',
+          licenseRejectionReason: null,
+          licenseExpiresAt: fields.expiresAt,
+          ...(fields.licenseNumber ? { licenseNumber: fields.licenseNumber } : {}),
+        },
+        select: RIDER_SELECT,
+      });
+      const { logAdminAudit } = await import('./adminService.js');
+      await logAdminAudit({ adminId, action: 'license_uploaded_by_admin', riderId }, tx);
+      return { updated, previousPath: rider.licenseUrl };
+    });
+  } catch (error) {
+    await compensateRiderDocument(riderId, newPath);
+    throw error;
+  }
+  await deleteStoredFile(result.previousPath);
 
-  const { relativePath } = await persistRiderDocument(file, 'license');
-  const previousPath = rider.licenseUrl;
-
-  const updated = await prisma.rider.update({
-    where: { id: riderId },
-    data: {
-      licenseUrl: relativePath,
-      licenseStatus: 'approved',
-      licenseRejectionReason: null,
-      licenseExpiresAt: fields.expiresAt,
-      ...(fields.licenseNumber ? { licenseNumber: fields.licenseNumber } : {}),
-    },
-    select: RIDER_SELECT,
-  });
-
-  await deleteStoredFile(previousPath);
-
-  const { logAdminAudit } = await import('./adminService.js');
-  await logAdminAudit({ adminId, action: 'license_uploaded_by_admin', riderId });
-
-  return updated;
+  return result.updated;
 }
 
 /**
@@ -269,7 +309,7 @@ export async function adminUploadLicense(adminId, riderId, file, fields) {
  * @param {'medical_certificate' | 'license'} docType
  * @param {'approved' | 'rejected'} decision
  * @param {string | undefined} rejectionReason
- * @param {string} [adminId] Pour journal d'audit RGPD
+ * @param {string} adminId Administrateur responsable de la décision et de sa trace.
  * @param {Date} [expiresAt] Correction de la date de validité (Excel 7.2)
  */
 export async function reviewRiderDocument(
@@ -280,9 +320,7 @@ export async function reviewRiderDocument(
   adminId,
   expiresAt
 ) {
-  const rider = await prisma.rider.findUnique({ where: { id: riderId } });
-  if (!rider) throw AppError.notFound('Cavalier introuvable');
-
+  if (!adminId) throw AppError.badRequest('Administrateur de validation manquant');
   const statusField =
     docType === 'medical_certificate' ? 'medicalCertificateStatus' : 'licenseStatus';
   const reasonField =
@@ -292,56 +330,47 @@ export async function reviewRiderDocument(
   const expiresField =
     docType === 'medical_certificate' ? 'medicalCertificateExpiresAt' : 'licenseExpiresAt';
 
-  if (rider[statusField] !== 'pending') {
-    throw AppError.conflict("Ce document n'est pas en attente de validation");
-  }
-
   if (decision === 'rejected' && !rejectionReason?.trim()) {
     throw AppError.badRequest('Le motif est obligatoire en cas de refus');
   }
 
-  const updated = await prisma.rider.update({
-    where: { id: riderId },
-    data: {
-      [statusField]: decision,
-      [reasonField]: decision === 'rejected' ? rejectionReason.trim() : null,
-      ...(expiresAt ? { [expiresField]: expiresAt } : {}),
-    },
-    select: RIDER_SELECT,
-  });
-
-  if (docType === 'medical_certificate' && adminId) {
-    const { logAdminAudit } = await import('./adminService.js');
-    await logAdminAudit({
-      adminId,
-      action: 'medical_document_reviewed',
-      riderId,
-      details: decision,
+  return prisma.$transaction(async (tx) => {
+    const rider = await lockAdminRider(tx, riderId);
+    if (rider[statusField] !== 'pending')
+      throw AppError.conflict("Ce document n'est pas en attente de validation");
+    const updated = await tx.rider.update({
+      where: { id: riderId },
+      data: {
+        [statusField]: decision,
+        [reasonField]: decision === 'rejected' ? rejectionReason.trim() : null,
+        ...(expiresAt ? { [expiresField]: expiresAt } : {}),
+      },
+      select: RIDER_SELECT,
     });
-  }
-
-  return updated;
+    const { logAdminAudit } = await import('./adminService.js');
+    await logAdminAudit(
+      {
+        adminId,
+        action:
+          docType === 'medical_certificate'
+            ? 'medical_document_reviewed'
+            : 'license_document_reviewed',
+        riderId,
+        details: decision,
+      },
+      tx
+    );
+    return updated;
+  });
 }
 
 /**
- * Téléchargement admin d'un document cavalier avec journal d'audit (certificat médical).
+ * Téléchargement admin de la licence d'un cavalier.
  *
  * @param {string} adminId
  * @param {string} riderId
- * @param {'medical_certificate' | 'license'} docType
  * @returns {Promise<string>} Chemin relatif du fichier
  */
-export async function getAdminRiderDocumentPath(adminId, riderId, docType) {
-  const relativePath = await getRiderDocumentPath(adminId, riderId, docType, 'admin');
-
-  if (docType === 'medical_certificate') {
-    const { logAdminAudit } = await import('./adminService.js');
-    await logAdminAudit({
-      adminId,
-      action: 'medical_document_viewed',
-      riderId,
-    });
-  }
-
-  return relativePath;
+export async function getAdminRiderDocumentPath(adminId, riderId) {
+  return getRiderDocumentPath(adminId, riderId, 'admin');
 }

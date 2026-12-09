@@ -2,11 +2,25 @@ import { describe, expect, it } from 'vitest';
 
 import {
   formatCourseHours,
+  formatEventDate,
   formatSessionsPerWeek,
   isRedundantPlanDescription,
 } from './publicSchedule.js';
 
 describe('formatCourseHours', () => {
+  it('affiche 10 h au club en été comme en hiver pour des visiteurs hors de France', () => {
+    expect(
+      formatCourseHours({ startAt: '2027-01-05T09:00:00Z', endAt: '2027-01-05T10:00:00Z' })
+    ).toContain('10:00 – 11:00');
+    expect(
+      formatCourseHours({ startAt: '2027-06-01T08:00:00Z', endAt: '2027-06-01T09:00:00Z' })
+    ).toContain('10:00 – 11:00');
+  });
+  it('affiche le changement d’heure dans une séance qui traverse la transition', () => {
+    expect(
+      formatCourseHours({ startAt: '2027-03-28T00:30:00Z', endAt: '2027-03-28T01:30:00Z' })
+    ).toContain('01:30 – 03:30');
+  });
   it('affiche le jour et la plage horaire en français', () => {
     const label = formatCourseHours({
       startAt: '2026-09-01T08:00:00.000Z',
@@ -14,6 +28,15 @@ describe('formatCourseHours', () => {
     });
     expect(label).toMatch(/·/);
     expect(label).toMatch(/–/);
+  });
+});
+
+describe('formatEventDate', () => {
+  it('utilise le jour du club lorsque le jour UTC diffère en hiver', () => {
+    expect(formatEventDate('2027-01-01T23:30:00Z')).toEqual({ day: '02', month: 'JANV' });
+  });
+  it('utilise le jour du club lorsque le jour UTC diffère en été', () => {
+    expect(formatEventDate('2027-06-01T22:30:00Z')).toEqual({ day: '02', month: 'JUIN' });
   });
 });
 

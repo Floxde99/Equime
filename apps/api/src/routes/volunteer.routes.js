@@ -42,4 +42,11 @@ router.post(
   volunteerController.signup
 );
 
+router.delete(
+  '/:id/signups/me',
+  requireRole(ROLES.CLIENT),
+  validate(volunteerMissionIdParamSchema, 'params'),
+  volunteerController.cancelSignup
+);
+
 export default router;

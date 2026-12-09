@@ -2,7 +2,13 @@
 /**
  * Service cours — création récurrente, inscriptions, présences, planning (EPIC 4).
  */
-import { ATTENDANCE_STATUS, COURSE_STATUS, NOTIFICATION_TYPES, ROLES } from '@equime/shared';
+import {
+  ATTENDANCE_STATUS,
+  COURSE_STATUS,
+  NOTIFICATION_TYPES,
+  ROLES,
+  courseStateSchema,
+} from '@equime/shared';
 
 import { env } from '../config/env.js';
 import { AppError } from '../lib/appError.js';
@@ -14,6 +20,20 @@ import { prisma } from '../lib/prisma.js';
 import { assertRiderDocumentsApproved } from '../lib/riderDocuments.js';
 
 import {
+  ACTIVE_COURSE_ENROLLMENT,
+  AVAILABLE_COURSE_INSTRUCTOR,
+  assertCourseInstructorAvailable,
+  assertCourseManagementAccess,
+  lockCourseBookings,
+  releaseCourseBooking,
+} from './courseBooking.js';
+import {
+  assertSchoolCourseOpen,
+  assertSchoolSeriesMove,
+  filterSchoolSeries,
+} from './courseCalendar.js';
+import { assertCourseResources, lockCourseScheduling } from './courseScheduling.js';
+import {
   assignHorsesForSession,
   listHorseOverrideOptions,
   overrideAssignedHorse,
@@ -21,7 +41,8 @@ import {
 import { dispatchNotification } from './notificationService.js';
 import { getPlanningCached, invalidatePlanningCache } from './planningCache.js';
 import { expandWeeklyRecurrence } from './recurrence.js';
-import { assertNoSpaceConflict, assertRidingSpace } from './spaceService.js';
+import { assertRiderScheduleAvailable } from './scheduleAvailability.js';
+import { assertCourseSeasonOpen, courseSeasonPeriod, debitRiderSession } from './sessionRights.js';
 
 const COURSE_SELECT = {
   id: true,
@@ -65,7 +86,7 @@ export async function listPublicCourses() {
       endAt: true,
       capacity: true,
       space: { select: { type: true } },
-      _count: { select: { enrollments: true } },
+      _count: { select: { enrollments: { where: ACTIVE_COURSE_ENROLLMENT } } },
     },
     orderBy: { startAt: 'asc' },
     take: PUBLIC_COURSE_LIMIT,
@@ -83,45 +104,20 @@ export async function listPublicCourses() {
 
 /**
  * @param {object} input
- * @param {boolean} [skipConflictForId]
- */
-async function validateSlots(input, excludeCourseId) {
-  await assertNoSpaceConflict({
-    spaceId: input.spaceId,
-    startAt: input.startAt,
-    endAt: input.endAt,
-    excludeCourseId,
-  });
-
-  if (input.recurrenceRule === 'weekly' && input.recurrenceEndDate) {
-    const children = expandWeeklyRecurrence({
-      startAt: input.startAt,
-      endAt: input.endAt,
-      recurrenceEndDate: input.recurrenceEndDate,
-    });
-    for (const slot of children) {
-      await assertNoSpaceConflict({
-        spaceId: input.spaceId,
-        startAt: slot.startAt,
-        endAt: slot.endAt,
-      });
-    }
-  }
-}
-
-/**
- * @param {object} input
  */
 export async function createCourse(input) {
-  const instructor = await prisma.user.findUnique({ where: { id: input.instructorId } });
-  if (!instructor || instructor.role === 'client') {
-    throw AppError.badRequest('Moniteur invalide');
-  }
-
-  await assertRidingSpace(input.spaceId);
-  await validateSlots(input);
-
   const course = await prisma.$transaction(async (tx) => {
+    await lockCourseScheduling(tx);
+    const expanded =
+      input.recurrenceRule === 'weekly' && input.recurrenceEndDate
+        ? expandWeeklyRecurrence(input)
+        : [];
+    const { slots, excludedCount } =
+      input.recurrenceRule === 'weekly'
+        ? await filterSchoolSeries(tx, input, expanded)
+        : { slots: expanded, excludedCount: 0 };
+    await assertCourseResources(tx, input, [input, ...slots]);
+    if (input.recurrenceRule !== 'weekly') await assertSchoolCourseOpen(tx, input);
     const parent = await tx.course.create({
       data: {
         title: input.title,
@@ -141,12 +137,6 @@ export async function createCourse(input) {
     });
 
     if (input.recurrenceRule === 'weekly' && input.recurrenceEndDate) {
-      const slots = expandWeeklyRecurrence({
-        startAt: input.startAt,
-        endAt: input.endAt,
-        recurrenceEndDate: input.recurrenceEndDate,
-      });
-
       if (slots.length > 0) {
         await tx.course.createMany({
           data: slots.map((slot) => ({
@@ -166,7 +156,7 @@ export async function createCourse(input) {
       }
     }
 
-    return parent;
+    return { ...parent, seriesSummary: { createdCount: slots.length + 1, excludedCount } };
   });
 
   await invalidatePlanningCache();
@@ -188,7 +178,7 @@ export async function getCourse(courseId, viewer) {
       ...COURSE_SELECT,
       instructor: { select: { id: true, firstName: true, lastName: true } },
       space: { select: { id: true, name: true, type: true } },
-      _count: { select: { enrollments: true } },
+      _count: { select: { enrollments: { where: ACTIVE_COURSE_ENROLLMENT } } },
     },
   });
   if (!course) throw AppError.notFound('Cours introuvable');
@@ -210,23 +200,146 @@ export async function getCourse(courseId, viewer) {
  * @param {Partial<object>} input
  */
 export async function updateCourse(courseId, input) {
-  const existing = await getCourse(courseId);
-  const merged = {
-    spaceId: input.spaceId ?? existing.spaceId,
-    startAt: input.startAt ?? existing.startAt,
-    endAt: input.endAt ?? existing.endAt,
-  };
+  if (input.status === COURSE_STATUS.CANCELLED) {
+    if (Object.keys(input).some((key) => key !== 'status')) {
+      throw AppError.badRequest('Annulez le cours séparément des autres modifications');
+    }
+    await cancelCourse(courseId, false);
+    return getCourse(courseId);
+  }
+  const { updated, recipients } = await prisma.$transaction(async (tx) => {
+    await lockCourseBookings(tx, courseId);
+    await lockCourseScheduling(tx);
+    const existing = await tx.course.findUnique({ where: { id: courseId } });
+    if (!existing) throw AppError.notFound('Cours introuvable');
+    if (
+      input.instructorId &&
+      input.instructorId !== existing.instructorId &&
+      existing.startAt <= new Date()
+    )
+      throw AppError.conflict(
+        'Une séance commencée conserve son responsable historique ; contactez le club'
+      );
+    const merged = {
+      ...existing,
+      ...input,
+      description: input.description ?? existing.description ?? undefined,
+    };
+    const validation = courseStateSchema.safeParse(merged);
+    if (!validation.success) throw AppError.badRequest(validation.error.issues[0].message);
 
-  if (input.spaceId) await assertRidingSpace(input.spaceId);
-  await assertNoSpaceConflict({ ...merged, excludeCourseId: courseId });
-
-  const updated = await prisma.course.update({
-    where: { id: courseId },
-    data: input,
-    select: COURSE_SELECT,
+    const enrollments = await tx.courseEnrollment.findMany({
+      where: { courseId, ...ACTIVE_COURSE_ENROLLMENT },
+      include: {
+        rider: {
+          select: {
+            level: true,
+            family: { select: { userId: true, user: { select: { firstName: true } } } },
+          },
+        },
+        riderContract: true,
+      },
+    });
+    if (merged.capacity < enrollments.length) {
+      throw AppError.conflict(
+        'La capacité ne peut pas être inférieure au nombre de cavaliers inscrits'
+      );
+    }
+    if (
+      enrollments.some(
+        (entry) => !isLevelInRange(entry.rider.level, merged.minLevel, merged.maxLevel)
+      )
+    ) {
+      throw AppError.conflict(
+        'La plage de niveaux doit rester compatible avec les cavaliers inscrits'
+      );
+    }
+    if (input.status === COURSE_STATUS.DRAFT && enrollments.length > 0) {
+      throw AppError.conflict(
+        'Un cours avec des inscriptions actives ne peut pas repasser en brouillon'
+      );
+    }
+    const datesChanged =
+      merged.startAt.getTime() !== existing.startAt.getTime() ||
+      merged.endAt.getTime() !== existing.endAt.getTime();
+    const calendarChanged = datesChanged || merged.status !== existing.status;
+    if (
+      (existing.recurrenceRule === 'weekly' || existing.parentCourseId) &&
+      merged.status !== COURSE_STATUS.CANCELLED &&
+      calendarChanged
+    )
+      await assertSchoolSeriesMove(tx, existing, merged);
+    else if (merged.status !== COURSE_STATUS.CANCELLED && calendarChanged)
+      await assertSchoolCourseOpen(tx, merged);
+    if (datesChanged && enrollments.length > 0) {
+      for (const riderId of [...new Set(enrollments.map((entry) => entry.riderId))].sort()) {
+        await tx.$queryRaw`SELECT id FROM "riders" WHERE id = ${riderId} FOR UPDATE`;
+      }
+      if (existing.startAt <= new Date() || merged.startAt <= new Date()) {
+        throw AppError.conflict('Une séance inscrite déjà commencée ne peut pas être déplacée');
+      }
+      if (enrollments.some((entry) => entry.horseId)) {
+        throw AppError.conflict(
+          'Une séance avec des chevaux attribués doit être annulée puis recréée pour changer ses horaires'
+        );
+      }
+      const period = await assertCourseSeasonOpen(tx, merged);
+      await assertRiderScheduleAvailable(
+        tx,
+        enrollments.map((entry) => entry.riderId),
+        merged,
+        { courseId }
+      );
+      if (
+        enrollments.some(
+          (entry) =>
+            entry.quotaDebited &&
+            (!entry.riderContract ||
+              entry.riderContract.seasonId !== period.season.id ||
+              entry.riderContract.startsOn > period.startOn ||
+              entry.riderContract.expiresOn < period.endOn)
+        )
+      ) {
+        throw AppError.conflict('Les engagements débités ne couvrent pas les nouvelles dates');
+      }
+    }
+    await assertCourseResources(tx, merged, [merged], courseId);
+    const updated = await tx.course.update({
+      where: { id: courseId },
+      data: input,
+      select: COURSE_SELECT,
+    });
+    const locationChanged = merged.spaceId !== existing.spaceId;
+    const recipients =
+      datesChanged || locationChanged
+        ? [
+            ...new Map(
+              enrollments.map((entry) => [entry.rider.family.userId, entry.rider.family])
+            ).values(),
+          ]
+        : [];
+    return { updated, recipients };
   });
 
   await invalidatePlanningCache();
+  const dateLabel = updated.startAt.toLocaleString('fr-FR', { timeZone: 'Europe/Paris' });
+  const body = `Le créneau du cours « ${updated.title} » a changé. Début : ${dateLabel}. Consultez le planning pour le lieu et les horaires.`;
+  for (const recipient of recipients) {
+    await dispatchNotification({
+      userId: recipient.userId,
+      type: NOTIFICATION_TYPES.COURSE_ENROLLED,
+      title: 'Créneau de cours modifié',
+      body,
+      linkUrl: '/app/planning',
+      email: buildSimpleNotificationEmail({
+        firstName: recipient.user.firstName,
+        subject: 'Equime — Créneau de cours modifié',
+        paragraphs: [body],
+        ctaUrl: `${env.APP_URL}/app/planning`,
+        ctaLabel: 'Voir le planning',
+      }),
+    }).catch((err) => logger.error({ err, courseId }, 'Échec de notification de modification'));
+  }
   return updated;
 }
 
@@ -236,45 +349,79 @@ export async function updateCourse(courseId, input) {
  */
 export async function cancelCourse(courseId, cancelSeries) {
   const course = await getCourse(courseId);
-  let cancelledCourseIds = [courseId];
-
-  if (cancelSeries && course.recurrenceRule) {
-    const rootId = course.parentCourseId ?? course.id;
-    const seriesCourses = await prisma.course.findMany({
-      where: {
-        OR: [{ id: rootId }, { parentCourseId: rootId }],
-        status: { not: COURSE_STATUS.CANCELLED },
-      },
-      select: { id: true },
-    });
-    cancelledCourseIds = seriesCourses.map((c) => c.id);
-    await prisma.course.updateMany({
-      where: { id: { in: cancelledCourseIds } },
-      data: { status: COURSE_STATUS.CANCELLED },
-    });
-  } else {
-    await prisma.course.update({
-      where: { id: courseId },
-      data: { status: COURSE_STATUS.CANCELLED },
-    });
-  }
-
-  const enrollments = await prisma.courseEnrollment.findMany({
-    where: { courseId: { in: cancelledCourseIds } },
-    include: {
-      rider: {
+  const isSeries = cancelSeries && (course.recurrenceRule || course.parentCourseId);
+  const rootId = course.parentCourseId ?? course.id;
+  const enrollments = await prisma.$transaction(
+    async (tx) => {
+      const candidates = await tx.course.findMany({
+        where: isSeries ? { OR: [{ id: rootId }, { parentCourseId: rootId }] } : { id: courseId },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      for (const candidate of candidates) await lockCourseBookings(tx, candidate.id);
+      const currentCourses = await tx.course.findMany({
+        where: {
+          id: { in: candidates.map((entry) => entry.id) },
+          status: { not: COURSE_STATUS.CANCELLED },
+        },
+      });
+      const now = new Date();
+      if (
+        !isSeries &&
+        currentCourses.some(
+          (entry) =>
+            entry.startAt <= now ||
+            ![COURSE_STATUS.SCHEDULED, COURSE_STATUS.DRAFT].includes(entry.status)
+        )
+      ) {
+        throw AppError.badRequest('Seuls les cours à venir peuvent être annulés');
+      }
+      const cancelledCourseIds = currentCourses
+        .filter(
+          (entry) =>
+            entry.startAt > now &&
+            [COURSE_STATUS.SCHEDULED, COURSE_STATUS.DRAFT].includes(entry.status)
+        )
+        .map((entry) => entry.id);
+      if (cancelledCourseIds.length === 0) return [];
+      await tx.course.updateMany({
+        where: { id: { in: cancelledCourseIds } },
+        data: { status: COURSE_STATUS.CANCELLED },
+      });
+      const enrollments = await tx.courseEnrollment.findMany({
+        where: { courseId: { in: cancelledCourseIds }, ...ACTIVE_COURSE_ENROLLMENT },
         include: {
-          family: {
-            select: {
-              userId: true,
-              user: { select: { firstName: true } },
+          rider: {
+            include: {
+              family: {
+                select: {
+                  userId: true,
+                  user: { select: { firstName: true } },
+                },
+              },
             },
           },
+          course: { select: { title: true, startAt: true, endAt: true } },
         },
-      },
-      course: { select: { title: true, startAt: true } },
+      });
+      // Ordre commun chevaux puis contrats, pour les annulations de plusieurs séances.
+      const horseIds = [
+        ...new Set(enrollments.map((entry) => entry.horseId).filter(Boolean)),
+      ].sort();
+      for (const horseId of horseIds) {
+        await tx.$queryRaw`SELECT id FROM "horses" WHERE id = ${horseId} FOR UPDATE`;
+      }
+      const contractIds = [
+        ...new Set(enrollments.map((entry) => entry.riderContractId).filter(Boolean)),
+      ].sort();
+      for (const contractId of contractIds) {
+        await tx.$queryRaw`SELECT id FROM "rider_contracts" WHERE id = ${contractId} FOR UPDATE`;
+      }
+      for (const enrollment of enrollments) await releaseCourseBooking(tx, enrollment, now);
+      return enrollments;
     },
-  });
+    { timeout: 15000 }
+  );
 
   await invalidatePlanningCache();
 
@@ -327,7 +474,7 @@ export async function getPlanningEvents(params) {
       : params.scope === 'mine' && params.role === 'client'
         ? {
             enrollments: {
-              some: { rider: { family: { userId: params.userId } } },
+              some: { ...ACTIVE_COURSE_ENROLLMENT, rider: { family: { userId: params.userId } } },
             },
           }
         : {};
@@ -400,54 +547,59 @@ export async function enrollRider(userId, courseId, riderId, options = {}) {
         });
   if (!rider) throw AppError.notFound('Cavalier introuvable');
 
-  if (!force) {
-    assertRiderDocumentsApproved(rider);
-  }
-
-  const course = await prisma.course.findUnique({
-    where: { id: courseId },
-  });
-  if (!course || course.status === COURSE_STATUS.CANCELLED) {
-    throw AppError.notFound('Cours introuvable');
-  }
-  if (course.status === COURSE_STATUS.DRAFT) {
-    throw AppError.badRequest("Ce cours n'est pas encore ouvert aux inscriptions");
-  }
-  if (!isLevelInRange(rider.level, course.minLevel, course.maxLevel)) {
-    throw AppError.badRequest("Le niveau du cavalier n'est pas compatible avec ce cours");
-  }
-
-  const existing = await prisma.courseEnrollment.findUnique({
-    where: { courseId_riderId: { courseId, riderId } },
-  });
-  if (existing) throw AppError.conflict('Ce cavalier est déjà inscrit à ce cours');
-
-  const enrollment = await prisma.$transaction(async (tx) => {
-    const lockedCourse = await tx.course.findUnique({
+  const { enrollment, course } = await prisma.$transaction(async (tx) => {
+    await lockCourseBookings(tx, courseId);
+    // Distinguer le cours absent avant de vérifier son responsable ; aucune donnée
+    // sur le compte du moniteur n'est renvoyée à la famille.
+    const course = await tx.course.findUnique({
       where: { id: courseId },
-      include: { _count: { select: { enrollments: true } } },
+      include: { _count: { select: { enrollments: { where: ACTIVE_COURSE_ENROLLMENT } } } },
     });
-    if (!lockedCourse || lockedCourse._count.enrollments >= lockedCourse.capacity) {
+    if (!course || course.status === COURSE_STATUS.CANCELLED)
+      throw AppError.notFound('Cours introuvable');
+    await assertCourseInstructorAvailable(tx, courseId);
+    await tx.$queryRaw`SELECT id FROM "riders" WHERE id = ${riderId} FOR UPDATE`;
+    const currentRider = await tx.rider.findUnique({ where: { id: riderId } });
+    if (!currentRider || currentRider.familyId !== rider.familyId)
+      throw AppError.notFound('Cavalier introuvable');
+    if (!force) assertRiderDocumentsApproved(currentRider);
+    if (course.status !== COURSE_STATUS.SCHEDULED || course.startAt <= new Date()) {
+      throw AppError.badRequest('Seuls les cours à venir ouverts peuvent être réservés');
+    }
+    if (!isLevelInRange(currentRider.level, course.minLevel, course.maxLevel)) {
+      throw AppError.badRequest("Le niveau du cavalier n'est pas compatible avec ce cours");
+    }
+    const existing = await tx.courseEnrollment.findUnique({
+      where: { courseId_riderId: { courseId, riderId } },
+    });
+    if (existing && !existing.releasedAt) {
+      throw AppError.conflict('Ce cavalier est déjà inscrit à ce cours');
+    }
+    if (course._count.enrollments >= course.capacity) {
       throw AppError.conflict('Ce cours est complet');
     }
+    await assertRiderScheduleAvailable(tx, [riderId], course, { courseId });
 
-    if (!force) {
-      const quota = await tx.family.updateMany({
-        where: { id: rider.familyId, sessionQuota: { gt: 0 } },
-        data: { sessionQuota: { decrement: 1 } },
-      });
-      if (quota.count !== 1) {
-        throw AppError.badRequest('Quota de séances épuisé sur votre abonnement');
-      }
-    }
+    const period = await assertCourseSeasonOpen(tx, course);
+    const riderContractId = force ? null : await debitRiderSession(tx, riderId, period);
 
-    return tx.courseEnrollment.create({
-      data: { courseId, riderId },
-      include: { rider: { select: { firstName: true, lastName: true } } },
-    });
+    const data = {
+      quotaDebited: !force,
+      riderContractId,
+      releasedAt: null,
+      attendance: ATTENDANCE_STATUS.PENDING,
+      horseId: null,
+      horseAssignedAt: null,
+    };
+    const include = { rider: { select: { firstName: true, lastName: true } } };
+    const enrollment = existing
+      ? await tx.courseEnrollment.update({ where: { id: existing.id }, data, include })
+      : await tx.courseEnrollment.create({ data: { courseId, riderId, ...data }, include });
+    return { enrollment, course };
   });
 
   const body = `${rider.firstName} est inscrit(e) au cours « ${course.title} »`;
+  await invalidatePlanningCache();
   await dispatchNotification({
     userId: rider.family.userId,
     type: NOTIFICATION_TYPES.COURSE_ENROLLED,
@@ -461,24 +613,25 @@ export async function enrollRider(userId, courseId, riderId, options = {}) {
       ctaUrl: `${env.APP_URL}/app/planning`,
       ctaLabel: 'Voir le planning',
     }),
-  });
-
-  await invalidatePlanningCache();
+  }).catch((err) => logger.error({ err, courseId }, "Échec de notification d'inscription"));
   return enrollment;
 }
 
 /**
  * @param {string} courseId
  */
-export async function listEnrollments(courseId) {
-  await getCourse(courseId);
-  return prisma.courseEnrollment.findMany({
-    where: { courseId },
-    include: {
-      rider: { select: { id: true, firstName: true, lastName: true, level: true } },
-      horse: { select: { id: true, name: true, photoUrl: true } },
-    },
-    orderBy: { createdAt: 'asc' },
+export async function listEnrollments(courseId, actor) {
+  return prisma.$transaction(async (tx) => {
+    await lockCourseBookings(tx, courseId);
+    await assertCourseManagementAccess(tx, courseId, actor);
+    return tx.courseEnrollment.findMany({
+      where: { courseId },
+      include: {
+        rider: { select: { id: true, firstName: true, lastName: true, level: true } },
+        horse: { select: { id: true, name: true, photoUrl: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
   });
 }
 
@@ -489,45 +642,61 @@ export async function listEnrollments(courseId) {
  * @param {{ id: string, role: string }} actor
  */
 export async function updateAttendance(courseId, enrollmentId, attendance, actor) {
-  const enrollment = await prisma.courseEnrollment.findFirst({
-    where: { id: enrollmentId, courseId },
-    include: {
-      rider: {
-        include: {
-          family: {
-            select: {
-              userId: true,
-              user: { select: { firstName: true } },
+  const { enrollment, previous, updated } = await prisma.$transaction(async (tx) => {
+    await lockCourseBookings(tx, courseId);
+    if (actor.role !== ROLES.CLIENT) await assertCourseManagementAccess(tx, courseId, actor);
+    const enrollment = await tx.courseEnrollment.findFirst({
+      where: { id: enrollmentId, courseId },
+      include: {
+        rider: {
+          include: {
+            family: {
+              select: {
+                userId: true,
+                user: { select: { firstName: true } },
+              },
             },
           },
         },
+        course: { select: { title: true, startAt: true, endAt: true } },
       },
-      course: { select: { title: true, startAt: true } },
-    },
-  });
-  if (!enrollment) throw AppError.notFound('Inscription introuvable');
+    });
+    if (!enrollment) throw AppError.notFound('Inscription introuvable');
 
-  if (actor.role === ROLES.CLIENT) {
-    if (enrollment.rider.family.userId !== actor.id) {
-      throw AppError.notFound('Inscription introuvable');
+    const now = new Date();
+    if (actor.role === ROLES.CLIENT) {
+      if (enrollment.rider.family.userId !== actor.id) {
+        throw AppError.notFound('Inscription introuvable');
+      }
+      if (attendance !== ATTENDANCE_STATUS.EXCUSED) {
+        throw AppError.forbidden('Vous pouvez uniquement signaler une absence (excusé)');
+      }
+      if (enrollment.course.startAt <= now) {
+        throw AppError.badRequest('Seules les séances à venir peuvent être excusées');
+      }
     }
-    if (attendance !== ATTENDANCE_STATUS.EXCUSED) {
-      throw AppError.forbidden('Vous pouvez uniquement signaler une absence (excusé)');
-    }
-    if (enrollment.course.startAt <= new Date()) {
-      throw AppError.badRequest('Seules les séances à venir peuvent être excusées');
-    }
-  }
 
-  const previous = enrollment.attendance;
-  const updated = await prisma.courseEnrollment.update({
-    where: { id: enrollmentId },
-    data: { attendance },
-    include: {
-      rider: { select: { id: true, firstName: true, lastName: true, level: true } },
-      horse: { select: { id: true, name: true, photoUrl: true } },
-    },
+    if (enrollment.releasedAt && attendance !== ATTENDANCE_STATUS.EXCUSED) {
+      throw AppError.conflict(
+        'Cette réservation a été libérée. Réinscrivez le cavalier avant de modifier sa présence.'
+      );
+    }
+    const previous = enrollment.attendance;
+    if (attendance === ATTENDANCE_STATUS.EXCUSED && enrollment.course.startAt > now) {
+      await releaseCourseBooking(tx, enrollment, now);
+    }
+    const updated = await tx.courseEnrollment.update({
+      where: { id: enrollmentId },
+      data: { attendance },
+      include: {
+        rider: { select: { id: true, firstName: true, lastName: true, level: true } },
+        horse: { select: { id: true, name: true, photoUrl: true } },
+      },
+    });
+    return { enrollment, previous, updated };
   });
+
+  await invalidatePlanningCache();
 
   const clientExcuse = actor.role === ROLES.CLIENT && attendance === ATTENDANCE_STATUS.EXCUSED;
   const instructorAbsence = attendance === ATTENDANCE_STATUS.ABSENT;
@@ -551,7 +720,7 @@ export async function updateAttendance(courseId, enrollmentId, attendance, actor
         ctaUrl: `${env.APP_URL}/app/planning`,
         ctaLabel: 'Voir le planning',
       }),
-    });
+    }).catch((err) => logger.error({ err, courseId }, "Échec de notification d'absence"));
   }
 
   return updated;
@@ -591,6 +760,7 @@ export async function listFamilyUpcomingEnrollments(userId) {
     id: row.id,
     courseId: row.courseId,
     attendance: row.attendance,
+    releasedAt: row.releasedAt,
     rider: row.rider,
     course: {
       id: row.course.id,
@@ -606,18 +776,20 @@ export async function listFamilyUpcomingEnrollments(userId) {
 /**
  * @param {string} courseId
  */
-export async function assignHorses(courseId) {
-  await getCourse(courseId);
-  return assignHorsesForSession(courseId);
+export async function assignHorses(courseId, actor) {
+  return assignHorsesForSession(courseId, actor);
 }
 
 /**
  * @param {string} courseId
  * @param {string} enrollmentId
  */
-export async function getHorseOverrideOptions(courseId, enrollmentId) {
-  await getCourse(courseId);
-  return listHorseOverrideOptions(courseId, enrollmentId);
+export async function getHorseOverrideOptions(courseId, enrollmentId, actor) {
+  return prisma.$transaction(async (tx) => {
+    await lockCourseBookings(tx, courseId);
+    await assertCourseManagementAccess(tx, courseId, actor);
+    return listHorseOverrideOptions(courseId, enrollmentId, tx);
+  });
 }
 
 /**
@@ -625,9 +797,8 @@ export async function getHorseOverrideOptions(courseId, enrollmentId) {
  * @param {string} enrollmentId
  * @param {string} horseId
  */
-export async function overrideHorse(courseId, enrollmentId, horseId) {
-  await getCourse(courseId);
-  return overrideAssignedHorse(courseId, enrollmentId, horseId);
+export async function overrideHorse(courseId, enrollmentId, horseId, actor) {
+  return overrideAssignedHorse(courseId, enrollmentId, horseId, actor);
 }
 
 /**
@@ -642,26 +813,82 @@ export async function listEnrollableCourses(userId) {
   });
   if (riders.length === 0) return [];
 
+  const [contracts, seasons, bookings, eventBookings] = await Promise.all([
+    prisma.riderContract.findMany({ where: { rider: { familyId }, remainingSessions: { gt: 0 } } }),
+    prisma.schoolSeason.findMany({
+      where: { publishedAt: { not: null } },
+      include: { closures: true },
+    }),
+    prisma.courseEnrollment.findMany({
+      where: {
+        rider: { familyId },
+        ...ACTIVE_COURSE_ENROLLMENT,
+        course: {
+          endAt: { gt: new Date() },
+          status: { notIn: [COURSE_STATUS.DRAFT, COURSE_STATUS.CANCELLED] },
+        },
+      },
+      select: { riderId: true, course: { select: { startAt: true, endAt: true } } },
+    }),
+    prisma.eventRegistration.findMany({
+      where: {
+        rider: { familyId },
+        status: { not: 'cancelled' },
+        event: { endAt: { gt: new Date() } },
+      },
+      select: { riderId: true, event: { select: { startAt: true, endAt: true } } },
+    }),
+  ]);
+
   const now = new Date();
   const courses = await prisma.course.findMany({
     where: {
       status: COURSE_STATUS.SCHEDULED,
       startAt: { gt: now },
+      instructor: AVAILABLE_COURSE_INSTRUCTOR,
     },
     include: {
-      _count: { select: { enrollments: true } },
+      _count: { select: { enrollments: { where: ACTIVE_COURSE_ENROLLMENT } } },
       space: { select: { name: true } },
     },
     orderBy: { startAt: 'asc' },
   });
 
   return courses
+    .map((c) => {
+      const period = courseSeasonPeriod(c, seasons);
+      const eligibleRiderIds = period
+        ? riders
+            .filter(
+              (rider) =>
+                isLevelInRange(rider.level, c.minLevel, c.maxLevel) &&
+                !bookings.some(
+                  (booking) =>
+                    booking.riderId === rider.id &&
+                    booking.course.startAt < c.endAt &&
+                    booking.course.endAt > c.startAt
+                ) &&
+                !eventBookings.some(
+                  (booking) =>
+                    booking.riderId === rider.id &&
+                    booking.event.startAt < c.endAt &&
+                    booking.event.endAt > c.startAt
+                ) &&
+                contracts.some(
+                  (contract) =>
+                    contract.riderId === rider.id &&
+                    contract.seasonId === period.season.id &&
+                    contract.startsOn <= period.startOn &&
+                    contract.expiresOn >= period.endOn
+                )
+            )
+            .map((rider) => rider.id)
+        : [];
+      return { ...c, eligibleRiderIds };
+    })
     .filter((c) => {
-      const hasCompatibleRider = riders.some((r) =>
-        isLevelInRange(r.level, c.minLevel, c.maxLevel)
-      );
       const hasCapacity = c._count.enrollments < c.capacity;
-      return hasCompatibleRider && hasCapacity;
+      return c.eligibleRiderIds.length > 0 && hasCapacity;
     })
     .map((c) => ({
       id: c.id,
@@ -673,5 +900,6 @@ export async function listEnrollableCourses(userId) {
       capacity: c.capacity,
       enrolledCount: c._count.enrollments,
       spaceName: c.space.name,
+      eligibleRiderIds: c.eligibleRiderIds,
     }));
 }

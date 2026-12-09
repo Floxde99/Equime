@@ -76,6 +76,14 @@ export const envSchema = z
     /** Instance de démonstration : pas de vente réelle, éditeur non professionnel */
     LEGAL_DEMO_INSTANCE: z.stringbool().default(false),
 
+    // --- TVA des factures (prix saisis TTC) ---
+    /** Numéro de TVA intracommunautaire du club, s'il est assujetti */
+    CLUB_VAT_NUMBER: optionalText(),
+    /** Taux de TVA en points de base (550 = 5,5 %, 2000 = 20 %) ; 0 = non assujetti */
+    CLUB_VAT_RATE_BP: z.coerce.number().int().min(0).max(10000).default(0),
+    /** Mention imprimée quand le club n'applique pas de TVA */
+    CLUB_VAT_EXEMPTION_MENTION: z.string().default('TVA non applicable, article 293 B du CGI'),
+
     // --- Paiement Stripe (optionnel : absent → simulé en development|test uniquement) ---
     /** Clé secrète Stripe — `sk_test_…` ou `sk_live_…` (test autorisé jusqu’au go-live) */
     STRIPE_SECRET_KEY: z.preprocess(
@@ -92,9 +100,25 @@ export const envSchema = z
       .string()
       .regex(/^[a-z]{3}$/, 'STRIPE_CURRENCY doit être un code ISO à 3 lettres (ex. eur)')
       .default('eur'),
+    /**
+     * Stripe Connect (ADR 010) : compte Stripe du club, relié à la plateforme.
+     * Renseigné, les paiements sont des « direct charges » encaissées par le club ;
+     * STRIPE_SECRET_KEY est alors la clé de la plateforme, jamais celle du club.
+     */
+    STRIPE_CONNECTED_ACCOUNT_ID: optionalText(),
+    /** Commission de la plateforme en points de base (100 = 1 %) ; 0 = aucune */
+    STRIPE_APPLICATION_FEE_BPS: z.coerce.number().int().min(0).max(10000).default(0),
+    STRIPE_ALLOW_LIVE_MODE: z.stringbool().default(true),
   })
   .superRefine((data, ctx) => {
     if (data.STRIPE_SECRET_KEY) {
+      if (!data.STRIPE_ALLOW_LIVE_MODE && data.STRIPE_SECRET_KEY.startsWith('sk_live_')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STRIPE_SECRET_KEY'],
+          message: 'Une clé Stripe de test est obligatoire sur cet environnement',
+        });
+      }
       if (
         !data.STRIPE_SECRET_KEY.startsWith('sk_test_') &&
         !data.STRIPE_SECRET_KEY.startsWith('sk_live_')
@@ -118,6 +142,20 @@ export const envSchema = z
         code: 'custom',
         path: ['STRIPE_WEBHOOK_SECRET'],
         message: 'STRIPE_WEBHOOK_SECRET doit commencer par whsec_',
+      });
+    }
+    if (data.STRIPE_CONNECTED_ACCOUNT_ID && !data.STRIPE_CONNECTED_ACCOUNT_ID.startsWith('acct_')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_CONNECTED_ACCOUNT_ID'],
+        message: 'STRIPE_CONNECTED_ACCOUNT_ID doit commencer par acct_',
+      });
+    }
+    if (data.STRIPE_APPLICATION_FEE_BPS > 0 && !data.STRIPE_CONNECTED_ACCOUNT_ID) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_APPLICATION_FEE_BPS'],
+        message: 'Une commission exige un compte connecté (STRIPE_CONNECTED_ACCOUNT_ID)',
       });
     }
 
@@ -163,11 +201,13 @@ export function isSimulatedPaymentAllowed() {
 
 /**
  * Config exposable au front (bandeau mode test).
- * @returns {{ provider: 'stripe' | 'simulated', mode: 'test' | 'live' }}
+ * @returns {{ provider: 'stripe' | 'simulated' | 'unavailable', mode: 'test' | 'live' | null }}
  */
 export function getPaymentConfig() {
   if (!isStripeConfigured) {
-    return { provider: 'simulated', mode: 'test' };
+    return isSimulatedPaymentAllowed()
+      ? { provider: 'simulated', mode: 'test' }
+      : { provider: 'unavailable', mode: null };
   }
   const mode = env.STRIPE_SECRET_KEY.startsWith('sk_live_') ? 'live' : 'test';
   return { provider: 'stripe', mode };

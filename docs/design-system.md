@@ -112,8 +112,12 @@ Forme : `rounded-full px-2.5 py-0.5 text-xs font-semibold`, fond sémantique 15 
 ### Inputs (react-hook-form)
 - `bg-card border border-border-on-card rounded-lg h-10 px-3 text-on-card placeholder:text-muted-on-card`
 - Focus : `ring-2 ring-primary/60 border-primary` (seul usage secondaire du vert autorisé)
-- Erreur : bordure `danger` + message `text-sm text-danger` sous le champ, lié par `aria-describedby`
+- Le champ en erreur utilise une bordure `danger` et un texte `danger-ink` sous le champ. `aria-describedby` relie l’erreur et les consignes distinctes, en complément des références fournies par le champ.
 - Label toujours visible au-dessus (jamais placeholder seul)
+
+### Messages de retour
+
+Les alertes de formulaire combinent des fonds clairs opaques et une couleur de texte foncée dédiée à chaque état (`danger-ink`, `success-ink`, `info-ink`). Les textes des trois variantes dépassent 6:1 sur leurs fonds respectifs. [Contraste minimal, WCAG 2.2](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
 
 ### Table
 En-tête : `text-xs uppercase tracking-wide text-muted-on-card`, fond `card`. Lignes : séparateur `border-on-card`. Sur mobile : tableaux denses en liste de cartes.

@@ -1,5 +1,7 @@
 # Architecture — Equime
 
+> État documentaire : les descriptions « finalisé en Phase 6 » ci-dessous sont historiques. Elles décrivent la configuration prévue et ne prouvent pas un déploiement de la révision actuelle. Les recettes locales, leurs versions et limites sont datées dans le [dossier de formation](dossier-projet-formation.md) et le cahier de tests. Les services orchestrent des effets et transactions ; ils ne sont pas des fonctions pures.
+>
 > Livrable Phase 0. Décrit le monorepo, l'architecture applicative et les trois environnements Docker.
 > Les décisions structurantes sont tracées en ADR dans `docs/adr/` (à partir de la Phase 1).
 
@@ -39,7 +41,7 @@ flowchart LR
 flowchart TD
     R[Route Express] --> V["Middleware validate(schema) — Zod"]
     V --> C[Controller — fin, sans logique]
-    C --> S["Service métier — pur, JSDoc, ne connaît ni req ni res"]
+    C --> S["Service métier — JSDoc, orchestration et transactions, sans req ni res"]
     S --> P[Prisma → PostgreSQL]
     S --> RE[Redis]
     C -->|next err| E[errorHandler centralisé — AppError]

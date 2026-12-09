@@ -1,7 +1,12 @@
 // @ts-check
 import * as adminService from '../services/adminService.js';
 import * as authService from '../services/authService.js';
+import { listPlanningAttention } from '../services/planningAttention.js';
 import * as riderService from '../services/riderService.js';
+
+export async function planningAttention(req, res) {
+  res.json(await listPlanningAttention(req.query));
+}
 
 /** GET /api/v1/admin/dashboard-kpis */
 export async function dashboardKpis(_req, res) {
@@ -77,11 +82,7 @@ export async function uploadLicense(req, res) {
 
 /** GET /api/v1/admin/riders/:riderId/documents/:docType */
 export async function downloadRiderDocument(req, res, next) {
-  const path = await riderService.getAdminRiderDocumentPath(
-    req.user.id,
-    req.params.riderId,
-    req.params.docType
-  );
+  const path = await riderService.getAdminRiderDocumentPath(req.user.id, req.params.riderId);
   const { streamStoredFile } = await import('../lib/uploads.js');
   streamStoredFile(path, res, next);
 }

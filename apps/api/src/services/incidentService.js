@@ -5,6 +5,8 @@
 import { AppError } from '../lib/appError.js';
 import { prisma } from '../lib/prisma.js';
 
+import { assertCourseManagementAccess, lockCourseBookings } from './courseBooking.js';
+
 const INCIDENT_SELECT = {
   id: true,
   reportedById: true,
@@ -25,37 +27,56 @@ const INCIDENT_SELECT = {
 };
 
 /**
- * @param {string} reporterId
+ * @param {{ id: string, role: string }} reporter
  * @param {{ courseId?: string, horseId?: string, riderId?: string, severity: string, description: string, occurredAt: Date }} input
  */
-export async function createIncident(reporterId, input) {
-  const [course, horse, rider] = await Promise.all([
-    input.courseId
-      ? prisma.course.findUnique({ where: { id: input.courseId }, select: { id: true } })
-      : null,
-    input.horseId
-      ? prisma.horse.findUnique({ where: { id: input.horseId }, select: { id: true } })
-      : null,
-    input.riderId
-      ? prisma.rider.findUnique({ where: { id: input.riderId }, select: { id: true } })
-      : null,
-  ]);
-
-  if (input.courseId && !course) throw AppError.notFound('Cours introuvable');
-  if (input.horseId && !horse) throw AppError.notFound('Cheval introuvable');
-  if (input.riderId && !rider) throw AppError.notFound('Cavalier introuvable');
-
-  return prisma.incident.create({
-    data: {
-      reportedById: reporterId,
-      courseId: input.courseId ?? null,
-      horseId: input.horseId ?? null,
-      riderId: input.riderId ?? null,
-      severity: input.severity,
-      description: input.description,
-      occurredAt: input.occurredAt,
-    },
-    select: INCIDENT_SELECT,
+export async function createIncident(reporter, input) {
+  return prisma.$transaction(async (tx) => {
+    if (input.courseId) {
+      await lockCourseBookings(tx, input.courseId);
+      await assertCourseManagementAccess(tx, input.courseId, reporter);
+      if (input.riderId || input.horseId) {
+        const enrollment = await tx.courseEnrollment.findFirst({
+          where: {
+            courseId: input.courseId,
+            ...(input.riderId && { riderId: input.riderId }),
+            ...(input.horseId && { horseId: input.horseId }),
+            OR: [{ releasedAt: null }, { releasedAt: { gt: input.occurredAt } }],
+          },
+          select: { id: true },
+        });
+        if (!enrollment) {
+          throw AppError.badRequest(
+            'Le cavalier et la monture doivent correspondre à une inscription de ce cours.'
+          );
+        }
+      }
+    } else {
+      if (
+        input.horseId &&
+        !(await tx.horse.findUnique({ where: { id: input.horseId }, select: { id: true } }))
+      ) {
+        throw AppError.notFound('Cheval introuvable');
+      }
+      if (
+        input.riderId &&
+        !(await tx.rider.findUnique({ where: { id: input.riderId }, select: { id: true } }))
+      ) {
+        throw AppError.notFound('Cavalier introuvable');
+      }
+    }
+    return tx.incident.create({
+      data: {
+        reportedById: reporter.id,
+        courseId: input.courseId ?? null,
+        horseId: input.horseId ?? null,
+        riderId: input.riderId ?? null,
+        severity: input.severity,
+        description: input.description,
+        occurredAt: input.occurredAt,
+      },
+      select: INCIDENT_SELECT,
+    });
   });
 }
 
@@ -79,18 +100,14 @@ export async function countCriticalOpenIncidents() {
 
 /** @param {string} incidentId */
 export async function resolveIncident(incidentId) {
-  const incident = await prisma.incident.findUnique({ where: { id: incidentId } });
-  if (!incident) throw AppError.notFound('Incident introuvable');
-  if (incident.status === 'resolved') {
-    return prisma.incident.findUniqueOrThrow({
-      where: { id: incidentId },
-      select: INCIDENT_SELECT,
-    });
-  }
-
-  return prisma.incident.update({
-    where: { id: incidentId },
+  await prisma.incident.updateMany({
+    where: { id: incidentId, status: 'open' },
     data: { status: 'resolved', resolvedAt: new Date() },
+  });
+  const incident = await prisma.incident.findUnique({
+    where: { id: incidentId },
     select: INCIDENT_SELECT,
   });
+  if (!incident) throw AppError.notFound('Incident introuvable');
+  return incident;
 }

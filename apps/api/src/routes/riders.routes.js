@@ -4,6 +4,7 @@ import {
   createRiderSchema,
   documentTypeParamSchema,
   documentUploadFieldsSchema,
+  medicalDeclarationSchema,
   riderIdParamSchema,
   ROLES,
   updateRiderSchema,
@@ -29,6 +30,13 @@ router.patch(
   riderController.updateRider
 );
 router.delete('/:id', validate(riderIdParamSchema, 'params'), riderController.deleteRider);
+
+router.put(
+  '/:id/medical-declaration',
+  validate(riderIdParamSchema, 'params'),
+  validate(medicalDeclarationSchema),
+  riderController.declareMedical
+);
 
 router.post(
   '/:id/documents/:docType',

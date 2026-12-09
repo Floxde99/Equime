@@ -57,6 +57,24 @@ describe('signAccessToken / verifyAccessToken', () => {
     expect(a.jti).not.toBe(b.jti);
   });
 
+  it('conserve la version de session persistée dans le JWT signé', () => {
+    const { token } = signAccessToken({ ...user, sessionVersion: 7 });
+    expect(verifyAccessToken(token).sessionVersion).toBe(7);
+  });
+
+  it.each([undefined, -1, 1.5, '1', null])(
+    'rejette une version de session absente ou invalide : %j',
+    (sessionVersion) => {
+      const token = jwt.sign({ role: user.role, sessionVersion }, env.JWT_ACCESS_SECRET, {
+        subject: user.id,
+        jwtid: 'test-invalid-version',
+        issuer: 'equime-api',
+        expiresIn: 60,
+      });
+      expect(() => verifyAccessToken(token)).toThrow(jwt.JsonWebTokenError);
+    }
+  );
+
   it('rejette un token falsifié (signature invalide)', () => {
     const { token } = signAccessToken(user);
     const tampered = `${token.slice(0, -2)}xx`;

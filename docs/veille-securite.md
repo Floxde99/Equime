@@ -7,7 +7,9 @@
 > permet de suivre les principales évolutions technologiques et les problématiques de
 > sécurité liées au déploiement ».
 
-## 1. Sources suivies
+## 1. Sources et cadence proposée
+
+Les fréquences ci-dessous sont une organisation proposée. Elles ne constituent pas un journal de consultation ni la preuve d'une routine personnelle du candidat. Les analyses datées et leurs commandes doivent servir de preuves ; le candidat doit confirmer ce qu'il a lui-même étudié et peut expliquer.
 
 | Source | Ce qu'elle couvre | Fréquence |
 |---|---|---|
@@ -31,6 +33,26 @@ Les exceptions acceptées vivent dans `scripts/audit-ci.mjs`. Toute nouvelle fai
 signale l'exception comme échue.
 
 ## 3. Vulnérabilités analysées
+
+### Actualisation du 7 décembre 2026
+
+Le contrôle courant remplace les conclusions de novembre pour le lockfile actuel. `cross-spawn` 7.1.2 et React Router 7.18.7 corrigent les alertes correspondantes, sans changement de majeure. Il subsiste **une advisory élevée**, propagée dans trois paquets Prisma, et aucune critique dans le rapport final. Effect 3.20.0 reste imposé par Prisma 7.10.1. Aucun appel au constructeur vulnérable `Schema.TemplateLiteral` n’est identifié dans le module de configuration installé ou dans les sources API. Une exception nominative expire après le 21 décembre ; elle ne supprime pas l’alerte de l’audit brut. Les tentatives de remplacement donnant un graphe npm invalide ont été retirées. Voir [ADR 069](adr/069-correctifs-dependances-decembre.md) pour les sources, les conditions d’exploitation et la décision.
+
+### Historique de novembre 2026
+
+Second contrôle du 9 novembre, après le [lot 064](adr/064-correctifs-outillage-novembre.md) : audit tous périmètres, zéro avis modéré, haut ou critique. Les quatre entrées faibles correspondent à deepmerge et sa propagation dans SendGrid. La proposition npm de revenir à @sendgrid/mail 6.5.2 est une rétrogradation majeure et n'est pas appliquée. Les 190 tests frontend passent sur les nouveaux Vite/Vitest ; la recette API est encore en cours. Le succès du seuil CI sans exception ne signifie pas absence totale d'avis ni déploiement des correctifs.
+
+Actualisation du 9 novembre 2026 : les six exceptions Prisma/deepmerge-ts/fast-uri/mysql2 décrites dans les lignes historiques ci-dessous sont retirées de `scripts/audit-ci.mjs` après mise à jour autorisée. Le contrôle production passe avec zéro exception ; il ne certifie pas tout l'outillage. Les versions et conclusions anciennes restent datées et ne décrivent pas automatiquement le lockfile courant. Voir [ADR 061](adr/061-correctifs-dependances-novembre.md).
+
+### Exemple daté : présence, conditions et correction
+
+Le 9 novembre, `npm audit` puis la lecture sans réseau de l'image API confirment proxy-addr 2.0.7, body-parser 2.3.0 et Multer 2.4.0. Le [bulletin proxy-addr](https://github.com/jshttp/proxy-addr/security/advisories/GHSA-jqcg-44mw-7w3h) concerne des sous-réseaux IPv6 particuliers ; l'API utilise `trust proxy = 1`, qui suit une autre branche de compilation Express. Le [bulletin Multer](https://github.com/advisories/GHSA-q7qp-rjg7-q26m) exige un filtre de fichier asynchrone absent de la configuration Equime. La seule présence de ces versions ne démontre donc pas ces scénarios d'exploitation dans l'application.
+
+L'[avis body-parser](https://github.com/advisories/GHSA-27r3-jxmh-p828) concerne au contraire le parseur compressé par défaut, utilisé par l'API avant le routage et l'authentification. Ce chemin justifie la priorité du correctif, sans prétendre avoir provoqué une panne réelle. Après autorisation, le lockfile passe à proxy-addr 2.0.8, body-parser 2.4.0 et Multer 2.5.0, avec les autres correctifs du lot. L'audit production passe sans exception, les 190 tests frontend passent et le build réussit ; les validations API et Docker sont encore en cours à cette rédaction. La présence d'un correctif dans le lockfile n'est pas assimilée à son déploiement.
+
+Ce cas peut être expliqué au jury comme un travail documenté de veille et de vérification. Il ne prouve pas, à lui seul, la maîtrise personnelle du candidat : celui-ci doit pouvoir refaire le raisonnement et montrer les sources, le code, les versions et les résultats réellement obtenus.
+
+### Historique antérieur au lot 061
 
 | # | Vulnérabilité | Analyse | Décision |
 |---|---|---|---|

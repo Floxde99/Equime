@@ -1,5 +1,11 @@
 # Sécurité — Equime
 
+Vérification finale locale du 15 octobre 2026 après les horaires de stages : **615 tests API**, **187 unités frontend** et **54/54 navigateur desktop/mobile** passent. La récupération, la révocation et les scénarios de changement de compte sont inclus. Les limites de livraison durable et de temps de réponse uniforme ci-dessous restent ouvertes.
+
+État du 15 octobre 2026 : récupération, effacement, reset et suspension se sérialisent sur le compte. Suspension et invalidation des liens/sessions sont atomiques en SQL ; la réactivation ne restaure pas les anciens accès. La demande est bornée par IP et adresse normalisée, le formulaire confirme le mot de passe et retire le lien consommé de l'URL. Les 605 tests API, 175 unités frontend et le nouveau parcours navigateur desktop/mobile passent. La dernière recette globale termine 51/52, avec une erreur de lecture de `index.html` par Vite dans le bénévolat mobile. Temps de réponse uniforme et livraison durable restent non démontrés. Voir [ADR 045](adr/045-recuperation-et-suspension-serialisees.md).
+
+Le contrôle d'audit CI est renforcé le 14 octobre 2026 : échec du processus, rapport invalide/incomplet ou exception expirée bloque. Les 39 tests d'outillage passent hors réseau. Cette preuve ne constitue pas un nouvel inventaire des dépendances vulnérables ni une réévaluation des exceptions. Voir [ADR 030](adr/030-audit-ci-bloquant.md).
+
 > Livrable Phase 2 (v1). Tableau de correspondance **mesure ↔ vulnérabilité OWASP Top 10 ↔ fichier**.
 > Enrichi à chaque phase ; audit final en Phase 6. **Mis à jour vers l'OWASP Top 10:2025**
 > (version finale publiée en janvier 2026), voir `docs/veille-securite.md`.
@@ -16,7 +22,7 @@ Equime applique une défense en profondeur : validation systématique des entré
 | **A02:2025** — Security Misconfiguration | En-têtes manquants, pile exposée, image obsolète | `helmet()` ; CSP nginx (`img-src … blob:`, `font-src … data:`) ; pile d'appels **uniquement en dev** ; configuration validée par Zod au démarrage ; `trust proxy` seulement en prod ; valeurs `change_me` refusées en prod ; image **`nginx:1.30`** (la 1.27 est en fin de vie) | `apps/api/src/app.js`, `docker/nginx/web.conf`, `apps/api/src/config/env.js`, `apps/web/Dockerfile` |
 | **A03:2025** — Software Supply Chain Failures *(nouveau)* | Dépendance ou image compromise, vulnérable ou obsolète | Lockfile + **`npm ci`** ; audit bloquant en CI avec exceptions **nominatives et datées** ; `build --pull` au déploiement (images de base à jour) ; actions GitHub en v7 ; veille documentée | `scripts/audit-ci.mjs`, `scripts/deploy-vps.sh`, `.github/workflows/ci.yml`, `docs/veille-securite.md` |
 | **A04:2025** — Cryptographic Failures | Fuite de secrets, mots de passe faibles | **argon2id** ; refresh et reset tokens **hachés** (SHA-256) ; secrets en `.env` ; cookie refresh `httpOnly` + `Secure` + `SameSite=Strict` ; access token **jamais en localStorage** ; HTTPS/HSTS par Caddy | `apps/api/src/lib/passwords.js`, `apps/api/src/services/tokenService.js`, `apps/web/src/lib/apiClient.js` |
-| **A05:2025** — Injection | SQL, NoSQL, XSS | Prisma (requêtes paramétrées) ; Zod sur body, params et query ; échappement HTML des emails ; contrôle MIME réel des fichiers (magic bytes) | `apps/api/src/middlewares/validate.js`, `apps/api/src/lib/mailer.js`, `apps/api/src/lib/uploads.js` |
+| **A05:2025** — Injection | SQL, NoSQL, XSS | Prisma (requêtes paramétrées) ; Zod sur body, params et query ; échappement HTML des emails ; contrôle MIME réel des fichiers (magic bytes) ; neutralisation des formules dans l'export CSV comptable (`invoiceCsv.js`) | `apps/api/src/middlewares/validate.js`, `apps/api/src/lib/mailer.js`, `apps/api/src/lib/uploads.js` |
 | **A06:2025** — Insecure Design | Défaut de conception métier | Rotation des refresh tokens avec détection de rejeu ; **idempotence des paiements** ; verrou `FOR UPDATE` contre le surbooking ; **règle de niveau asymétrique** (aucun débutant placé automatiquement sur un cheval confirmé, ADR 009) | `apps/api/src/services/tokenService.js`, `billingService.js`, `eventService.js`, `horseAssignment.js` |
 | **A07:2025** — Authentication Failures | Brute force, énumération, session | Rate limiting Redis (IP **et** compte), **fail-closed** si Redis tombe ; messages génériques ; comptes bannis rejetés ; fenêtre de grâce `REFRESH_RACE` sans effacement du cookie valide | `apps/api/src/middlewares/rateLimit.js`, `apps/api/src/routes/auth.routes.js`, `apps/api/src/controllers/authController.js` |
 | **A08:2025** — Software or Data Integrity Failures | Jetons forgés, webhook falsifié, CSRF | JWT HS256 avec algorithme imposé ; blacklist Redis par `jti` ; **webhook Stripe signé** (corps brut + `constructEvent`) ; `SameSite=Strict` ; CORS en liste blanche | `apps/api/src/services/tokenService.js`, `apps/api/src/services/paymentService.js`, `apps/api/src/app.js` |
@@ -29,7 +35,7 @@ Equime applique une défense en profondeur : validation systématique des entré
 
 | Élément | Durée | Stockage client | Stockage serveur |
 |---|---|---|---|
-| Access token (JWT) | 15 min (configurable) | Mémoire JS (`apiClient.js`) | Non persisté ; `jti` blacklisté dans Redis si révoqué |
+| Access token (JWT) | 15 min (configurable) | Mémoire JS (`apiClient.js`) | Version de session comparée à PostgreSQL à chaque requête ; `jti` blacklisté dans Redis pour révocation ciblée |
 | Refresh token (opaque) | 7 j (configurable) | Cookie `equime_refresh` httpOnly | Hash SHA-256 en `refresh_tokens` + `familyId` pour rotation |
 
 ### Rate limiting (`/api/v1/auth/*`)
@@ -103,6 +109,8 @@ Implémentation : compteur Redis par IP + préfixe (`apps/api/src/middlewares/ra
 |---|---|---|
 | Cache Redis isolé | TTL 5 min ; clé `planning:{from}:{to}:{scope}` avec `mine:<userId>` (client) ou `mine:<instructorId>` (moniteur) — jamais fusionné vers `all` ; invalidation globale à chaque mutation cours | `apps/api/src/services/planningCache.js`, `apps/api/src/services/courseService.js` |
 | Lecture brouillon | GET `/courses/:id` : statut `draft` réservé admin ou moniteur assigné (404 sinon) | `apps/api/src/services/courseService.js` |
+| Gestion des séances | Liste des inscrits, saisie de présence et attribution des montures réservées au club et au moniteur affecté. Le service vérifie l’affectation sous verrou. Une famille peut toujours signaler sa propre absence avant le cours. | `apps/api/src/services/courseBooking.js` |
+| Consultation des stages | Le moniteur consulte uniquement les stages qui lui sont affectés et leurs inscrits actifs. La gestion des montures et la liste administrative détaillée restent réservées au club. | `apps/api/src/routes/events.routes.js` et `apps/api/src/services/eventService.js` |
 | Conflit d'espace | Refus 409 si chevauchement dans le même espace | `apps/api/src/services/spaceService.js` |
 
 ## Détail — attribution & facturation (Phase 4)

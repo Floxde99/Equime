@@ -1,0 +1,47 @@
+{
+  "date": "2026-11-09",
+  "nature": "Extraction des sorties terminales observées, pas un rapport original des runners",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468",
+  "frontend": {
+    "command": "rtk npm run test -w apps/web",
+    "exitCode": 0,
+    "vitest": "4.1.12",
+    "filesPassed": 24,
+    "testsPassed": 190,
+    "durationSeconds": 5.97
+  },
+  "api": {
+    "command": "rtk npm run test:isolated:api",
+    "exitCode": 0,
+    "vitest": "4.1.12",
+    "filesPassed": 59,
+    "testsPassed": 772,
+    "durationSeconds": 542.53,
+    "prisma": "7.10.1",
+    "migrationCount": 32
+  },
+  "tooling": {
+    "command": "rtk npm run test:tooling",
+    "exitCode": 0,
+    "testsPassed": 103,
+    "failed": 0,
+    "skipped": 0,
+    "durationMilliseconds": 48237.9499
+  },
+  "auditAllScopes": {
+    "command": "rtk npm audit --json",
+    "exitCode": 1,
+    "critical": 0,
+    "high": 0,
+    "moderate": 0,
+    "low": 4,
+    "remainingChain": ["deepmerge", "@sendgrid/helpers", "@sendgrid/client", "@sendgrid/mail"]
+  },
+  "auditCi": { "exitCode": 0, "acceptedExceptions": 0 },
+  "lint": { "exitCode": 0, "errors": 0, "warnings": 1 },
+  "limits": [
+    "Les avis faibles subsistent ; le code 1 de npm audit est attendu et conservé.",
+    "Les avertissements de dépréciation Node et pg de la suite API ne sont pas supprimés.",
+    "Cette extraction ne prouve pas la recette navigateur, l'image Docker, le déploiement ou la conformité CDA complète."
+  ]
+}

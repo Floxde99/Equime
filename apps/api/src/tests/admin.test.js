@@ -14,6 +14,7 @@ import {
   accessTokenFor,
   authHeader,
   createUser,
+  createHorseWorkFixture,
   familyIdOf,
   resetAuthTables,
   resetCoreTables,
@@ -47,6 +48,52 @@ afterAll(async () => {
 });
 
 describe('Dashboard KPIs (T-9.1)', () => {
+  it('compte les échéances encaissées sans attendre ni compter deux fois le forfait', async () => {
+    const now = new Date();
+    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+    const tomorrow = new Date(now.getTime() + 86400000);
+    await prisma.invoice.create({
+      data: {
+        familyId,
+        number: 'KPI-PARTIAL',
+        status: 'sent',
+        totalCents: 10000,
+        installments: {
+          create: [
+            { dueOn: new Date('2026-09-01'), amountCents: 3000, paidAt: now },
+            { dueOn: new Date('2027-01-01'), amountCents: 3000, paidAt: null },
+            { dueOn: new Date('2027-04-01'), amountCents: 4000, paidAt: null },
+          ],
+        },
+      },
+    });
+    await prisma.invoice.create({
+      data: {
+        familyId,
+        number: 'KPI-SETTLED',
+        status: 'paid',
+        totalCents: 9000,
+        paidAt: now,
+        installments: {
+          create: [
+            { dueOn: new Date('2026-09-01'), amountCents: 6000, paidAt: lastMonth },
+            { dueOn: new Date('2027-01-01'), amountCents: 3000, paidAt: now },
+          ],
+        },
+      },
+    });
+    await prisma.invoice.create({
+      data: { familyId, number: 'KPI-ONE-OFF', status: 'paid', totalCents: 500, paidAt: now },
+    });
+    await prisma.invoice.create({
+      data: { familyId, number: 'KPI-FUTURE', status: 'paid', totalCents: 99999, paidAt: tomorrow },
+    });
+    const res = await request(app).get('/api/v1/admin/dashboard-kpis').set(authHeader(adminToken));
+    expect(res.status).toBe(200);
+    expect(res.body.kpis.revenueCents).toBe(6500);
+    expect(res.body.kpis.paidInvoicesCount).toBe(2);
+  });
+
   it('renvoie occupation, CA et alertes cohérents', async () => {
     const instructor = await createUser({ email: 'coach@test.fr', role: 'instructor' });
     const space = await prisma.space.create({
@@ -84,9 +131,10 @@ describe('Dashboard KPIs (T-9.1)', () => {
         items: { create: [{ label: 'Test', quantity: 1, unitCents: 5000, totalCents: 5000 }] },
       },
     });
-    await prisma.horse.create({
+    const horse = await prisma.horse.create({
       data: { name: 'Orion', weeklyLoadHours: 11, alertThresholdHours: 10, maxWeeklyLoadHours: 12 },
     });
+    await createHorseWorkFixture(horse.id, rider.id, new Date(), 11);
 
     const res = await request(app).get('/api/v1/admin/dashboard-kpis').set(authHeader(adminToken));
 
@@ -428,7 +476,7 @@ describe('Listes admin et KPI vides', () => {
     const adminUser = await prisma.user.findFirstOrThrow({ where: { role: 'admin' } });
     await adminService.logAdminAudit({
       adminId: adminUser.id,
-      action: 'medical_document_viewed',
+      action: 'license_uploaded_by_admin',
       riderId: rider.id,
     });
     const limited = await adminService.listAuditLogs(1);
@@ -448,8 +496,14 @@ describe('Listes admin et KPI vides', () => {
     });
 
     const res = await request(app)
-      .get(`/api/v1/admin/riders/${rider.id}/documents/medical_certificate`)
+      .get(`/api/v1/admin/riders/${rider.id}/documents/license`)
       .set(authHeader(adminToken));
     expect(res.status).toBe(404);
+
+    // Le certificat médical n'est plus un fichier (ADR 010) : route inexistante.
+    const medical = await request(app)
+      .get(`/api/v1/admin/riders/${rider.id}/documents/medical_certificate`)
+      .set(authHeader(adminToken));
+    expect(medical.status).toBe(400);
   });
 });

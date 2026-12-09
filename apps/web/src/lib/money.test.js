@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatEuroCents, formatEventPrice, formatMonthlyPlanPrice } from './money.js';
+import { formatEuroCents, formatEventPrice } from './money.js';
 
 describe('formatEuroCents', () => {
   it('formate un montant en euros (fr-FR)', () => {
@@ -26,14 +26,5 @@ describe('formatEventPrice', () => {
   it('n’invente pas de prix si la donnée est absente', () => {
     expect(formatEventPrice(undefined)).toBe('');
     expect(formatEventPrice(null)).toBe('');
-  });
-});
-
-describe('formatMonthlyPlanPrice', () => {
-  it('suffixe le tarif par mois', () => {
-    const label = formatMonthlyPlanPrice(4900);
-    expect(label).toMatch(/49[,.]00/);
-    expect(label).toContain('€');
-    expect(label).toMatch(/\/ mois$/);
   });
 });

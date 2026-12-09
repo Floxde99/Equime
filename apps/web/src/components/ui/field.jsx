@@ -14,12 +14,20 @@ import { cn } from '@/lib/utils.js';
  * @param {React.ReactNode} props.children
  */
 export function Field({ label, htmlFor, error, hint, className, children }) {
-  const describedBy = error ? `${htmlFor}-error` : hint ? `${htmlFor}-hint` : undefined;
+  // Une consigne identique à l'erreur ne doit être lue qu'une fois.
+  const showHint = hint && hint !== error;
   const child = isValidElement(children)
     ? cloneElement(children, {
         id: children.props.id ?? htmlFor,
         'aria-invalid': error ? true : children.props['aria-invalid'],
-        'aria-describedby': children.props['aria-describedby'] ?? describedBy,
+        'aria-describedby':
+          [
+            children.props['aria-describedby'],
+            error && `${htmlFor}-error`,
+            showHint && `${htmlFor}-hint`,
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined,
       })
     : children;
 
@@ -32,14 +40,14 @@ export function Field({ label, htmlFor, error, hint, className, children }) {
         {label}
       </label>
       {child}
-      {hint && !error ? (
-        <p id={`${htmlFor}-hint`} className="font-sans text-xs text-muted-on-card">
-          {hint}
+      {error ? (
+        <p id={`${htmlFor}-error`} role="alert" className="font-sans text-xs text-danger-ink">
+          {error}
         </p>
       ) : null}
-      {error ? (
-        <p id={`${htmlFor}-error`} role="alert" className="font-sans text-xs text-danger">
-          {error}
+      {showHint ? (
+        <p id={`${htmlFor}-hint`} className="font-sans text-xs text-muted-on-card">
+          {hint}
         </p>
       ) : null}
     </div>

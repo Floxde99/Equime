@@ -1,8 +1,38 @@
 # MPD — Modèle Physique de Données
 
+La migration 33 crée `financial_events`. La clé `BIGSERIAL` fournit l'ordre de pagination et l'index `(invoiceId, sequence)` borne le parcours à une facture. Les instantanés avant et après sont en `JSONB`. Une contrainte exige un montant positif pour un règlement ou un remboursement et un montant nul au sens SQL pour une transition sans mouvement. Un trigger au niveau de l'instruction refuse `UPDATE`, `DELETE` et `TRUNCATE`. Le harnais restaure les données et vérifie la séquence ainsi que l'état du trigger. [Migration et preuve](../adr/066-journal-financier-par-facture.md)
+
+Les clés étrangères de `incidents` contrôlent l’existence du déclarant et des références facultatives vers le cours, le cavalier et le cheval. La cohérence de ces références avec une inscription et le droit du moniteur sont vérifiés par le service dans une transaction. La résolution cible uniquement les lignes encore ouvertes pour conserver le premier horodatage. [Schéma Prisma](../../apps/api/prisma/schema.prisma) · [Service des incidents](../../apps/api/src/services/incidentService.js)
+
+Extension ADR 056 : migration 32 `20261016153000_checkout_recovery_audit`, table `stripe_checkout_recoveries`, FK auteur restrictive et tentative en cascade, index de date/identifiant et des deux FK. CHECK d'effet de paiement et trigger de correspondance de session/refus d'UPDATE. Écriture atomique avec association/règlement ; acteur actif sous `FOR SHARE`, facture verrouillée avant auteur, tentative rechargée après le verrou de facture. Le journal reste supprimable par une opération privilégiée ou une cascade, sans prétention de stockage inviolable. Voir [ADR 056](../adr/056-journal-des-verifications-stripe.md).
+
+Extension ADR 055 : migration 31 `20261016130000_durable_checkout_attempts`, table `stripe_checkout_attempts`, FK en cascade vers facture et échéance, deux index uniques et index de date. CHECK de cible/génération/montant, trigger d'appartenance de l'échéance et d'immutabilité du contexte, puis association de session à écriture unique. Préparation et association sont deux transactions distinctes, chacune verrouillant d'abord la facture ; l'intention est commitée avant création distante. Migration appliquée uniquement à la base isolée, sans réécriture des précédentes. Voir [ADR 055](../adr/055-tentatives-stripe-durables.md).
+
+Extension ADR 050 : aucune migration ajoutée. Les écritures de stage utilisent le verrou du parent et le mutex de programmation ; la décision d'éligibilité relit le responsable après verrou `FOR SHARE`, incompatible avec sa suspension concurrente. Les attributions ajoutent le mutex chevaux avant cette lecture du responsable. Les tests observent l'attente dans `pg_stat_activity`. Les refus ne créent ni inscription ni facture, et les seeds gardés par la cible dédiée nettoient aussi l'outbox technique. Voir [ADR 050](../adr/050-evenements-prets-et-demonstration.md).
+
+Extension du 15 octobre 2026 — migrations 29/30 : `events.instructorId` et `events.spaceId` nullables, FK restrictives vers `users`/`spaces`, index `(instructorId,startAt)` et `(spaceId,startAt)`. La colonne préparatoire d'horaires distincts est retirée par la migration suivante après confirmation des plages communes ; seul `dailyWorkPeriods` reste source métier. Les conflits cours/stages et la capacité des lieux utilisent le même verrou transactionnel de programmation. Les nulls anciens ne sont pas remplis automatiquement. Voir [ADR 049](../adr/049-ressources-des-stages.md).
+
+Extension du 15 octobre 2026 — migration `20261015140000_horse_reassignment_outbox` : table `horse_reassignment_tasks`, PK opaque `id`, unicité `(kind, parentId)`, index `(completedAt, nextAttemptAt)`, CHECK `kind IN ('course','event')` et parent non vide. Les références sont scalaires sans FK pour respecter l'ordre des verrous parent → chevaux du consommateur ; le producteur n'a que le mutex chevaux. Statut, retrait des montures futures et intention sont atomiques. Résultat, notification et clôture sont ensuite atomiques ; reprise technique après 30 secondes, purge des tâches terminées après 30 jours, sans expiration des tâches en attente. L'enum `NotificationType` reçoit `horse_assignment_attention`. Voir [ADR 048](../adr/048-reattribution-apres-indisponibilite.md).
+
+Extension du 15 octobre 2026 — charge datée : aucune migration additionnelle. La colonne héritée `horses.weeklyLoadHours` est conservée sans consommation métier ni écriture ; deux lectures groupées des affectations, bornées aux chevaux et semaines concernés, alimentent le calcul. La cohérence des nouvelles attributions utilise le mutex transactionnel existant, pas une remise à zéro périodique. Voir [ADR 047](../adr/047-charge-des-chevaux-par-semaine.md).
+
+Extension du 15 octobre 2026 : migration `20261015090000_event_daily_work_periods`, colonne `events.dailyWorkPeriods JSONB NOT NULL DEFAULT '[]'`. Les horaires sont validés à la frontière partagée et dans les services ; le JSON n'a pas de contrainte SQL de forme. Aucun backfill d'horaires réels ni réécriture de compteur. Migration observée uniquement sur la base de test isolée. Voir [ADR 046](../adr/046-plages-quotidiennes-des-stages.md).
+
+## Extension du 14 octobre 2026 — opposition sur l'adresse
+
+Migration `20261014180000_billing_address_opposition` : colonne `users.billingAddressOpposed BOOLEAN NOT NULL DEFAULT false`. Pas d'inférence depuis une adresse null. L'émission contrôle la présence d'une adresse ou ce choix dans la capture transactionnelle ; aucune contrainte globale n'empêche de créer un compte sans adresse. Voir [ADR 044](../adr/044-adresse-de-facturation-et-opposition.md).
+
+## Extension du 14 octobre 2026 — identité de facture
+
+Migration `20261014170000_invoice_identity` : colonne nullable `invoices.billingIdentity JSONB`. Le trigger `immutable_invoice_identity` refuse le remplacement du document après émission ou capture, et toute modification d'une date d'émission existante. Pas de backfill. Le format versionné est validé dans l'objet valeur partagé ; le trigger ne valide pas le schéma JSON d'une insertion directe. Voir [ADR 043](../adr/043-identite-figee-des-factures.md).
+
+## Extension du 13 octobre 2026 — `invoice_refunds`
+
+Migration `20261013180000_manual_stage_refunds` : PK texte, FK `invoiceId` vers `invoices` avec unicité et cascade pour le nettoyage des fixtures ; FK `recordedById` vers `users` avec restriction. Montant entier strictement positif, référence de 3 à 120 caractères et index sur `occurredOn` de type PostgreSQL `DATE`. Les comptes utilisés comme auteurs restent conservés/anonymisés. Aucune route de suppression de facture payée n'est ajoutée. Voir [ADR 024](../adr/024-registre-des-remboursements-manuels.md).
+
 > Livrable Phase 1 (Merise). Modèle physique **PostgreSQL 17**, implémenté par
-> `apps/api/prisma/schema.prisma` et la migration `prisma/migrations/*_init/migration.sql`
-> (source de vérité SQL exacte). Ce document en donne la lecture synthétique : types, contraintes, index.
+> le [schéma Prisma](../../apps/api/prisma/schema.prisma) et la [suite des migrations](../../apps/api/prisma/migrations).
+> Les migrations contiennent aussi les contraintes et déclencheurs SQL complémentaires.
 
 ## Choix physiques transverses
 
@@ -34,15 +64,15 @@
 | `HealthLogType` | veterinarian, farrier, dentist, care, observation |
 | `IncidentSeverity` | low, medium, high, critical |
 | `IncidentStatus` | open, resolved |
-| `NotificationType` | subscription_confirmed, invoice_created, payment_confirmed, invoice_reminder, registration_confirmed, course_enrolled, course_cancelled, rider_absence |
+| `NotificationType` | subscription_confirmed, invoice_created, payment_confirmed, invoice_reminder, registration_confirmed, course_enrolled, course_cancelled, rider_absence, horse_assignment_attention |
 
 ## Tables (extrait des colonnes discriminantes)
 
 | Table | Colonnes clés | Contraintes & index |
 |---|---|---|
-| `users` | email TEXT, password_hash TEXT, role Role, banned BOOL, anonymized_at TIMESTAMP? | UNIQUE(email) · INDEX(role) |
+| `users` | email TEXT, password_hash TEXT, `sessionVersion` INTEGER NOT NULL DEFAULT 0, role Role, banned BOOL, anonymized_at TIMESTAMP? | UNIQUE(email) · INDEX(role) |
 | `families` | user_id TEXT, subscription_plan_id TEXT?, session_quota INT | UNIQUE(user_id) · FK users, subscription_plans · INDEX(subscription_plan_id) |
-| `riders` | family_id, birthdate, level RiderLevel, medical_certificate_status, license_status, medical_consent_at? | FK families · INDEX(family_id) |
+| `riders` | `familyId`, `birthdate?`, `level`, `medicalDeclaredAt?`, `medicalCertificateStatus`, `medicalCertificateExpiresAt?`, `medicalCertificateRejectionReason?`, `licenseUrl?`, `licenseNumber?`, `licenseStatus`, `licenseExpiresAt?`, `licenseRejectionReason?` | FK vers `families`, index sur `familyId`. Naissance requise à la création API, effacée à la suppression du compte. La migration de déclaration médicale supprime `medicalCertificateUrl`. |
 | `horses` | status HorseStatus, min_level, max_level, weekly_load_hours FLOAT, max_weekly_load_hours FLOAT, alert_threshold_hours FLOAT | INDEX(status) |
 | `horse_affinities` | rider_id, horse_id, affinity AffinityType | UNIQUE(rider_id, horse_id) · FK riders, horses · INDEX(horse_id) |
 | `spaces` | name, type SpaceType, capacity INT? | UNIQUE(name) |

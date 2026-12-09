@@ -6,9 +6,12 @@
  */
 import { create } from 'zustand';
 
+import { createSessionQueryClient } from '../lib/sessionQueryClient.js';
+
 /**
  * @typedef {{ id: string, email: string, firstName: string, lastName: string,
- *   phone: string | null, role: string, sessionQuota?: number | null }} AuthUser
+ *   phone: string | null, address?: string | null, role: string,
+ *   sessionQuota?: number | null }} AuthUser
  * @typedef {'loading' | 'authenticated' | 'unauthenticated'} AuthStatus
  */
 
@@ -17,9 +20,32 @@ export const useAuthStore = create((set) => ({
   user: null,
   /** @type {AuthStatus} `loading` au démarrage, le temps du refresh silencieux */
   status: 'loading',
+  queryClient: createSessionQueryClient(),
+  sessionRevision: 0,
 
   /** @param {AuthUser} user */
-  setUser: (user) => set({ user, status: 'authenticated' }),
+  setUser: (user) =>
+    set((state) => {
+      if (state.user?.id === user.id && state.user?.role === user.role) {
+        return { user, status: 'authenticated' };
+      }
+      state.queryClient.clear();
+      return {
+        user,
+        status: 'authenticated',
+        queryClient: createSessionQueryClient(),
+        sessionRevision: state.sessionRevision + 1,
+      };
+    }),
 
-  clear: () => set({ user: null, status: 'unauthenticated' }),
+  clear: () =>
+    set((state) => {
+      state.queryClient.clear();
+      return {
+        user: null,
+        status: 'unauthenticated',
+        queryClient: createSessionQueryClient(),
+        sessionRevision: state.sessionRevision + 1,
+      };
+    }),
 }));

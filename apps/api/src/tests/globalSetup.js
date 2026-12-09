@@ -7,8 +7,12 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { PrismaPg } from '@prisma/adapter-pg';
 import { Redis } from 'ioredis';
 import pg from 'pg';
+
+import { PrismaClient } from '../../generated/prisma/client.js';
+import { resetDemoFinancialJournal } from '../../prisma/seed-helpers.js';
 
 const TEST_DATABASE_URL =
   process.env.DATABASE_URL_TEST ??
@@ -44,4 +48,21 @@ export default async function globalSetup() {
   const redis = new Redis(TEST_REDIS_URL);
   await redis.flushdb();
   redis.disconnect();
+
+  if (url.hostname === '127.0.0.1' && url.port === '55432' && dbName === 'equime_test') {
+    return async () => {
+      const prisma = new PrismaClient({
+        adapter: new PrismaPg({ connectionString: TEST_DATABASE_URL }),
+      });
+      try {
+        await resetDemoFinancialJournal(prisma, {
+          NODE_ENV: 'test',
+          DATABASE_URL: TEST_DATABASE_URL,
+          SEED_CONFIRM_RESET: 'RESET_EQUI_ME_DEMO',
+        });
+      } finally {
+        await prisma.$disconnect();
+      }
+    };
+  }
 }

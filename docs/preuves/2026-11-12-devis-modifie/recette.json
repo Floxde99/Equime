@@ -1,0 +1,94 @@
+{
+  "source": "Extrait du rapport Playwright original",
+  "originalSha256": "681975fc5e8d139f5ebd47f84fc85223a7b3fb93fc2acbbedf2f75317e3835b7",
+  "stats": {
+    "startTime": "2026-11-12T15:39:59.687Z",
+    "duration": 93311.25099999999,
+    "expected": 8,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "cases": [
+    {
+      "title": "publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "project": "desktop",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 17666
+        }
+      ]
+    },
+    {
+      "title": "une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "project": "desktop",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 6898
+        }
+      ]
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club sans ressaisir ses choix",
+      "project": "desktop",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 6063
+        }
+      ]
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club après une panne du catalogue",
+      "project": "desktop",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 6652
+        }
+      ]
+    },
+    {
+      "title": "publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "project": "mobile",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 15326
+        }
+      ]
+    },
+    {
+      "title": "une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "project": "mobile",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 5708
+        }
+      ]
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club sans ressaisir ses choix",
+      "project": "mobile",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 5062
+        }
+      ]
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club après une panne du catalogue",
+      "project": "mobile",
+      "results": [
+        {
+          "status": "passed",
+          "durationMilliseconds": 6341
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 
 test('un visiteur voit la vitrine, la navigation et peut s’inscrire à la newsletter', async ({
   page,

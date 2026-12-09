@@ -29,13 +29,16 @@ redis.on('error', (err) => {
  * @returns {Promise<boolean>}
  */
 export async function pingRedis(timeoutMs = 500) {
+  let timer;
   try {
-    const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('redis ping timeout')), timeoutMs)
-    );
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('redis ping timeout')), timeoutMs);
+    });
     const result = await Promise.race([redis.ping(), timeout]);
     return result === 'PONG';
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }

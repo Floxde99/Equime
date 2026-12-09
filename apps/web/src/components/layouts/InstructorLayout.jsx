@@ -5,6 +5,7 @@ import { ConnectedShell } from '@/components/layouts/ConnectedShell.jsx';
 const ITEMS = [
   { to: '/moniteur', label: 'Accueil', icon: Home, end: true },
   { to: '/moniteur/planning', label: 'Planning', icon: CalendarDays },
+  { to: '/moniteur/evenements', label: 'Stages', icon: CalendarDays },
   { to: '/moniteur/appel', label: 'Appel', icon: ClipboardCheck },
   { to: '/moniteur/incidents', label: 'Incidents', icon: Siren },
   { to: '/moniteur/sante', label: 'Santé', icon: HeartPulse },

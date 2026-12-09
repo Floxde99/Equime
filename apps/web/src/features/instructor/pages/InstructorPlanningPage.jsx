@@ -1,6 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { Alert } from '@/components/ui/alert.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { Card } from '@/components/ui/card.jsx';
 import { PageHeader } from '@/components/ui/page-header.jsx';
@@ -16,6 +17,7 @@ import {
 } from '@/features/admin/api.js';
 import { PlanningCalendar } from '@/features/planning/components/PlanningCalendar.jsx';
 import { STITCH_PHOTOS } from '@/lib/demoPhotos.js';
+import { invalidateHorseWork } from '@/lib/horseWorkQueries.js';
 
 /** @returns {{ from: string, to: string }} */
 function computeDefaultRange() {
@@ -30,7 +32,7 @@ export function InstructorPlanningPage() {
   const qc = useQueryClient();
   const [scope, setScope] = useState('mine');
   const [range, setRange] = useState(() => computeDefaultRange());
-  const [courseId, setCourseId] = useState('');
+  const [selectedCourseId, setCourseId] = useState('');
 
   const {
     data: events = [],
@@ -42,17 +44,26 @@ export function InstructorPlanningPage() {
     queryKey: ['planning', range, scope],
     queryFn: () => fetchPlanning(range.from, range.to, scope),
   });
-  const { data: enrollments = [] } = useQuery({
+  const ownPlanning = useQuery({
+    queryKey: ['planning', range, 'mine'],
+    queryFn: () => fetchPlanning(range.from, range.to, 'mine'),
+    enabled: scope !== 'mine',
+  });
+  const ownEvents = scope === 'mine' ? events : (ownPlanning.data ?? []);
+  const courseId = ownEvents.some(({ id }) => id === selectedCourseId) ? selectedCourseId : '';
+  const enrollmentQuery = useQuery({
     queryKey: ['instructor-enrollments', courseId],
     queryFn: () => fetchEnrollments(courseId),
     enabled: Boolean(courseId),
   });
+  const enrollments = enrollmentQuery.data ?? [];
   const horseOptionQueries = useQueries({
     queries:
       courseId && enrollments.length
         ? enrollments.map((enrollment) => ({
             queryKey: ['horse-options', courseId, enrollment.id],
             queryFn: () => fetchHorseOptions(courseId, enrollment.id),
+            enabled: !enrollment.releasedAt,
           }))
         : [],
   });
@@ -60,13 +71,16 @@ export function InstructorPlanningPage() {
   const assignMutation = useMutation({
     mutationFn: assignHorses,
     onSuccess: () => {
+      invalidateHorseWork(qc);
       qc.invalidateQueries({ queryKey: ['instructor-enrollments', courseId] });
-      qc.invalidateQueries({ queryKey: ['planning'] });
     },
   });
   const overrideMutation = useMutation({
     mutationFn: ({ enrollmentId, horseId }) => overrideHorse(courseId, enrollmentId, horseId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['instructor-enrollments', courseId] }),
+    onSuccess: () => {
+      invalidateHorseWork(qc);
+      qc.invalidateQueries({ queryKey: ['instructor-enrollments', courseId] });
+    },
   });
 
   return (
@@ -104,13 +118,19 @@ export function InstructorPlanningPage() {
             onChange={(e) => setCourseId(e.target.value)}
             options={[
               { value: '', label: '— Sélectionner —' },
-              ...events.map((event) => ({
+              ...ownEvents.map((event) => ({
                 value: event.id,
-                label: `${event.title} (${new Date(event.start).toLocaleString('fr-FR')})`,
+                label: `${event.title} (${new Date(event.start).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })})`,
               })),
             ]}
           />
-          {courseId ? (
+          {scope !== 'mine' && ownPlanning.isError ? (
+            <Alert>Vos séances n’ont pas pu être chargées.</Alert>
+          ) : null}
+          {enrollmentQuery.isError ? <Alert>{enrollmentQuery.error.message}</Alert> : null}
+          {assignMutation.isError ? <Alert>{assignMutation.error.message}</Alert> : null}
+          {overrideMutation.isError ? <Alert>{overrideMutation.error.message}</Alert> : null}
+          {courseId && enrollmentQuery.isSuccess ? (
             <Button
               type="button"
               loading={assignMutation.isPending}
@@ -156,6 +176,17 @@ export function InstructorPlanningPage() {
 function OverrideRow({ enrollment, options, onOverride }) {
   const [selectedHorseId, setSelectedHorseId] = useState(enrollment.horse?.id ?? '');
 
+  if (enrollment.releasedAt) {
+    return (
+      <li className="rounded-xl border border-border-on-card bg-paper p-3">
+        <p className="text-sm font-semibold text-text">
+          {enrollment.rider.firstName} {enrollment.rider.lastName}
+        </p>
+        <p className="mt-1 text-sm text-muted">Absence signalée — place et cheval libérés.</p>
+      </li>
+    );
+  }
+
   return (
     <li className="rounded-xl border border-border-on-card bg-paper p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -167,7 +198,7 @@ function OverrideRow({ enrollment, options, onOverride }) {
             Cheval actuel : {enrollment.horse?.name ?? 'Non attribué'}
           </p>
         </div>
-        <div className="flex min-w-72 flex-wrap items-end gap-2">
+        <div className="flex w-full min-w-0 flex-wrap items-end gap-2 sm:w-auto">
           <Select
             id={`override-horse-${enrollment.id}`}
             name="horseId"

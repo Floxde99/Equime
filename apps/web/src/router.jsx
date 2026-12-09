@@ -96,6 +96,10 @@ const AttendancePage = lazyNamed(
   () => import('@/features/instructor/pages/AttendancePage.jsx'),
   'AttendancePage'
 );
+const InstructorEventsPage = lazyNamed(
+  () => import('@/features/instructor/pages/InstructorEventsPage.jsx'),
+  'InstructorEventsPage'
+);
 const InstructorIncidentsPage = lazyNamed(
   () => import('@/features/engagement/pages/InstructorIncidentsPage.jsx'),
   'InstructorIncidentsPage'
@@ -245,6 +249,7 @@ export const router = createBrowserRouter([
                 children: [
                   { path: '/moniteur', element: <InstructorDashboardPage /> },
                   { path: '/moniteur/planning', element: <InstructorPlanningPage /> },
+                  { path: '/moniteur/evenements', element: <InstructorEventsPage /> },
                   { path: '/moniteur/appel', element: <AttendancePage /> },
                   { path: '/moniteur/incidents', element: <InstructorIncidentsPage /> },
                   { path: '/moniteur/sante', element: <InstructorHealthPage /> },

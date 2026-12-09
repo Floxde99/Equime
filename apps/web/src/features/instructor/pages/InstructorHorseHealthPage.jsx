@@ -128,7 +128,7 @@ export function InstructorHorseHealthPage() {
                     </div>
                     <div>
                       <dt className="font-sans text-xs font-semibold uppercase tracking-wide text-muted-on-card">
-                        Charge hebdomadaire
+                        Charge planifiée cette semaine (Marseille)
                       </dt>
                       <dd className="mt-2">
                         <div

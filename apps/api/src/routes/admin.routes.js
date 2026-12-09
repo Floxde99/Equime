@@ -1,27 +1,42 @@
 // @ts-check
 import {
-  adminChangeFamilySubscriptionSchema,
   adminRiderDocumentParamSchema,
   adminUploadLicenseFieldsSchema,
   compatibilityAuditSchema,
+  checkoutAttemptListQuerySchema,
+  checkoutAttemptParamSchema,
+  checkoutAttemptRecoverySchema,
   createDiscountRuleSchema,
   createInvoiceSchema,
+  createRiderContractsSchema,
+  riderContractQuoteSchema,
   createMemberSchema,
   createSubscriptionPlanSchema,
   familyIdParamSchema,
+  financialMovementExportQuerySchema,
+  invoiceExportQuerySchema,
+  invoiceHistoryQuerySchema,
   invoiceIdParamSchema,
   reviewDocumentSchema,
   riderDocumentReviewParamSchema,
   ROLES,
+  schoolSeasonBodySchema,
+  seasonIdParamSchema,
+  seasonOfferBodySchema,
+  publishSchoolSeasonSchema,
   updateDiscountRuleSchema,
   updateMemberProfileSchema,
   updateSubscriptionPlanSchema,
   userIdParamSchema,
+  planningAttentionQuerySchema,
 } from '@equime/shared';
 import { Router } from 'express';
 
 import * as adminController from '../controllers/adminController.js';
 import * as billingController from '../controllers/billingController.js';
+import * as contractController from '../controllers/contractController.js';
+import * as paymentController from '../controllers/paymentController.js';
+import * as seasonController from '../controllers/seasonController.js';
 import { riderDocumentUpload } from '../lib/uploads.js';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import { validate } from '../middlewares/validate.js';
@@ -30,7 +45,74 @@ const router = Router();
 
 router.use(requireAuth, requireRole(ROLES.ADMIN));
 
+router.get(
+  '/checkout-attempts',
+  validate(checkoutAttemptListQuerySchema, 'query'),
+  paymentController.listCheckoutAttempts
+);
+router.get(
+  '/checkout-recoveries',
+  validate(checkoutAttemptListQuerySchema, 'query'),
+  paymentController.listCheckoutRecoveries
+);
+router.post(
+  '/checkout-attempts/:attemptId/recover',
+  validate(checkoutAttemptParamSchema, 'params'),
+  validate(checkoutAttemptRecoverySchema),
+  paymentController.recoverCheckoutAttempt
+);
+router.get(
+  '/families/:id/contracts',
+  validate(familyIdParamSchema, 'params'),
+  contractController.adminList
+);
+router.post(
+  '/families/:id/contracts/quote',
+  validate(familyIdParamSchema, 'params'),
+  validate(riderContractQuoteSchema),
+  contractController.adminQuote
+);
+router.post(
+  '/families/:id/contracts',
+  validate(familyIdParamSchema, 'params'),
+  validate(createRiderContractsSchema),
+  contractController.adminCreate
+);
+
+router
+  .route('/school-seasons')
+  .get(seasonController.listAdminSeasons)
+  .post(validate(schoolSeasonBodySchema), seasonController.createSeason);
+router.put(
+  '/school-seasons/:id',
+  validate(seasonIdParamSchema, 'params'),
+  validate(schoolSeasonBodySchema),
+  seasonController.updateSeason
+);
+router.post(
+  '/school-seasons/:id/offers',
+  validate(seasonIdParamSchema, 'params'),
+  validate(seasonOfferBodySchema),
+  seasonController.saveOffer
+);
+router.post(
+  '/school-seasons/:id/publish',
+  validate(seasonIdParamSchema, 'params'),
+  validate(publishSchoolSeasonSchema),
+  seasonController.publishSeason
+);
+router.post(
+  '/school-seasons/:id/unpublish',
+  validate(seasonIdParamSchema, 'params'),
+  seasonController.unpublishSeason
+);
+
 router.get('/dashboard-kpis', adminController.dashboardKpis);
+router.get(
+  '/planning-attention',
+  validate(planningAttentionQuerySchema, 'query'),
+  adminController.planningAttention
+);
 router.get('/members', adminController.listMembers);
 router.post('/members', validate(createMemberSchema), adminController.createMember);
 router.patch(
@@ -71,7 +153,6 @@ router.post(
 router.patch(
   '/families/:id/subscription',
   validate(familyIdParamSchema, 'params'),
-  validate(adminChangeFamilySubscriptionSchema),
   billingController.adminChangeFamilySubscription
 );
 
@@ -112,9 +193,26 @@ router
 
 router.post('/invoices/generate-subscriptions', billingController.generateSubscriptionInvoices);
 router.get(
+  '/financial-movements/export',
+  validate(financialMovementExportQuerySchema, 'query'),
+  billingController.exportFinancialMovementsCsv
+);
+// Déclarée avant `/invoices/:id`, sinon « export » serait lu comme un identifiant.
+router.get(
+  '/invoices/export',
+  validate(invoiceExportQuerySchema, 'query'),
+  billingController.exportInvoicesCsv
+);
+router.get(
   '/invoices/:id/pdf',
   validate(invoiceIdParamSchema, 'params'),
   billingController.downloadAdminInvoicePdf
+);
+router.get(
+  '/invoices/:id/history',
+  validate(invoiceIdParamSchema, 'params'),
+  validate(invoiceHistoryQuerySchema, 'query'),
+  billingController.getAdminInvoiceHistory
 );
 router.get(
   '/invoices/:id',

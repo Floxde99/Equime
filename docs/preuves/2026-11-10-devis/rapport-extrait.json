@@ -1,0 +1,27 @@
+{
+  "stats": {
+    "startTime": "2026-11-10T08:40:22.709Z",
+    "duration": 21236.479,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "sourceReportSha256": "f02ad0e53ede0cc877e5ee60d7d634f588b796d24f101ceec585e963a34e1b09",
+  "testSourceSha256": "ae6c9a5be54701992e6bd62a82e3992de896049347fdd54bd12cdb7b2ed29f5c",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468",
+  "images": {
+    "desktop": {
+      "name": "devis-detail-desktop.png",
+      "width": 470,
+      "height": 558,
+      "sha256": "d42524bf0e29eefc61eb34f08e5e77a51d9fbdde399e7acfba4624eb4db08ec7"
+    },
+    "mobile": {
+      "name": "devis-detail-mobile.png",
+      "width": 301,
+      "height": 678,
+      "sha256": "59f4fdcccc81627e807fdf510de26623237c1f6f0b0853b4cfe7f8ed491f4813"
+    }
+  }
+}

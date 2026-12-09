@@ -1,11 +1,13 @@
 import { ATTENDANCE_STATUS_LABELS } from '@equime/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { Alert } from '@/components/ui/alert.jsx';
 import { Badge } from '@/components/ui/badge.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { Card } from '@/components/ui/card.jsx';
 import { Dialog } from '@/components/ui/dialog.jsx';
+import { QueryState } from '@/components/ui/query-state.jsx';
 import { excuseEnrollment, fetchMyEnrollments } from '@/features/admin/api.js';
 
 /** @param {object} enrollment */
@@ -22,8 +24,16 @@ function attendanceBadge(enrollment) {
 export function UpcomingEnrollments({ compact = false, limit } = {}) {
   const qc = useQueryClient();
   const [pending, setPending] = useState(null);
+  const feedbackRef = useRef(null);
+  const absenceButtonRef = useRef(null);
 
-  const { data: enrollments = [] } = useQuery({
+  const {
+    data: enrollments = [],
+    isPending,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['my-enrollments'],
     queryFn: fetchMyEnrollments,
   });
@@ -33,9 +43,32 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['my-enrollments'] });
       qc.invalidateQueries({ queryKey: ['planning'] });
+      qc.invalidateQueries({ queryKey: ['enrollable'] });
+      qc.invalidateQueries({ queryKey: ['family-subscription'] });
+      qc.invalidateQueries({ queryKey: ['rider-contracts'] });
       setPending(null);
     },
   });
+
+  useEffect(() => {
+    if (!mutation.isSuccess || pending) return;
+    const active = document.activeElement;
+    if (active === document.body || active === absenceButtonRef.current)
+      feedbackRef.current?.focus();
+  }, [mutation.isSuccess, pending]);
+
+  const feedback = (
+    <p
+      ref={feedbackRef}
+      role="status"
+      tabIndex={-1}
+      className="font-sans text-sm font-medium text-on-card not-empty:mb-3"
+    >
+      {mutation.isSuccess
+        ? `Absence enregistrée pour ${mutation.variables.rider.firstName} au cours « ${mutation.variables.course.title} ».`
+        : ''}
+    </p>
+  );
 
   const items = typeof limit === 'number' ? enrollments.slice(0, limit) : enrollments;
 
@@ -44,7 +77,7 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
       {items.map((enrollment) => {
         const start = new Date(enrollment.course.startAt);
         const badge = attendanceBadge(enrollment);
-        const canExcuse = enrollment.attendance !== 'excused';
+        const canExcuse = !enrollment.releasedAt && enrollment.attendance !== 'excused';
         return (
           <li
             key={enrollment.id}
@@ -58,11 +91,13 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
               <div className="flex size-16 shrink-0 flex-col items-center justify-center rounded-xl bg-paper">
                 <span className="font-sans text-[10px] font-semibold uppercase tracking-wide text-muted">
                   {start
-                    .toLocaleDateString('fr-FR', { weekday: 'short' })
+                    .toLocaleDateString('fr-FR', { weekday: 'short', timeZone: 'Europe/Paris' })
                     .replace('.', '')
                     .toUpperCase()}
                 </span>
-                <span className="font-display text-2xl text-on-card">{start.getDate()}</span>
+                <span className="font-display text-2xl text-on-card">
+                  {start.toLocaleDateString('fr-FR', { day: 'numeric', timeZone: 'Europe/Paris' })}
+                </span>
               </div>
             ) : null}
             <div className="min-w-0 flex-1">
@@ -75,6 +110,7 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
                 {start.toLocaleString('fr-FR', {
                   dateStyle: compact ? undefined : 'short',
                   timeStyle: 'short',
+                  timeZone: 'Europe/Paris',
                 })}
                 {enrollment.course.spaceName ? ` · ${enrollment.course.spaceName}` : ''}
               </p>
@@ -85,8 +121,12 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
                 <Button
                   type="button"
                   variant="ghost"
-                  aria-label={`Signaler l'absence de ${enrollment.rider.firstName} au cours ${enrollment.course.title}`}
-                  onClick={() => setPending(enrollment)}
+                  aria-label={`Signaler une absence pour ${enrollment.rider.firstName} au cours ${enrollment.course.title}`}
+                  onClick={(event) => {
+                    absenceButtonRef.current = event.currentTarget;
+                    mutation.reset();
+                    setPending(enrollment);
+                  }}
                 >
                   Signaler une absence
                 </Button>
@@ -122,21 +162,29 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
       {pending ? (
         <p>
           {pending.rider.firstName} sera marqué(e) excusé(e) pour le cours « {pending.course.title}{' '}
-          » du {new Date(pending.course.startAt).toLocaleString('fr-FR')}.
+          » du{' '}
+          {new Date(pending.course.startAt).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}.
         </p>
       ) : null}
-      {mutation.isError ? <p className="mt-2 text-danger">{mutation.error.message}</p> : null}
+      <p className="mt-2 text-sm text-muted-on-card">
+        Avant le début du cours, la place et le cheval seront libérés. Une séance débitée sera
+        rendue pour un rattrapage pendant la saison.
+      </p>
+      {mutation.isError ? <Alert className="mt-3">{mutation.error.message}</Alert> : null}
     </Dialog>
   );
 
   if (compact) {
     return (
       <>
-        {items.length === 0 ? (
-          <p className="mt-6 font-sans text-sm text-muted-on-card">Aucune séance à venir.</p>
-        ) : (
-          list
-        )}
+        {feedback}
+        <QueryState isPending={isPending} isError={isError} error={error} onRetry={refetch}>
+          {items.length === 0 ? (
+            <p className="mt-6 font-sans text-sm text-muted-on-card">Aucune séance à venir.</p>
+          ) : (
+            list
+          )}
+        </QueryState>
         {dialog}
       </>
     );
@@ -144,11 +192,14 @@ export function UpcomingEnrollments({ compact = false, limit } = {}) {
 
   return (
     <Card title="Séances à venir">
-      {items.length === 0 ? (
-        <p className="font-sans text-sm text-muted">Aucune séance à venir.</p>
-      ) : (
-        list
-      )}
+      {feedback}
+      <QueryState isPending={isPending} isError={isError} error={error} onRetry={refetch}>
+        {items.length === 0 ? (
+          <p className="font-sans text-sm text-muted">Aucune séance à venir.</p>
+        ) : (
+          list
+        )}
+      </QueryState>
       {dialog}
     </Card>
   );

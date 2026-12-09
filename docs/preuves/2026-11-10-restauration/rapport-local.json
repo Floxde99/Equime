@@ -1,0 +1,49 @@
+{
+  "startedAt": "2026-11-10T08:41:19.203Z",
+  "completedAt": "2026-11-10T08:42:08.259Z",
+  "durationSeconds": 49.056,
+  "migrationCount": 32,
+  "syntheticDataTablesCompared": 10,
+  "syntheticFilesCompared": 2,
+  "schemaConstraintsIndexesTriggersFunctionsCompared": true,
+  "fullBackupRestore": "passed",
+  "concurrentMaintenanceRefused": true,
+  "stoppedFileServiceVerifiedBeforeDump": true,
+  "fileServiceHealthyAfterCapture": true,
+  "sequentialSuccessfulCaptures": 2,
+  "restoredPublishedPairs": 2,
+  "backupClockFrozen": "2026-10-16_120000",
+  "noPublicationBeforeDumps": true,
+  "sqlWithoutSchemaRefused": true,
+  "corruptedArchiveRefused": true,
+  "sourceUnchanged": true,
+  "baseFixtureCounts": {
+    "users": 0,
+    "families": 0,
+    "riders": 0,
+    "horses": 0,
+    "courses": 0,
+    "events": 0,
+    "invoices": 0,
+    "spaces": 0,
+    "items": 0,
+    "installments": 0,
+    "refunds": 0,
+    "tasks": 0,
+    "attempts": 0,
+    "recoveries": 0
+  },
+  "limitations": [
+    "Transport Compose adapté vers deux conteneurs de recette fixes",
+    "Arrêt/reprise réels du conteneur de fichiers synthétiques ; pas du serveur API de production",
+    "Pas de requête métier en vol pendant le drain ni de stockage distant"
+  ],
+  "scripts": {
+    "backup-instance.sh": "62eec7e1fd800b604ff25a8e143cc4bb8dbca84571f0efadc00c57e27ac3bcd9",
+    "backup-files.sh": "971078e4fcf1f58d489db7ddf6cffc7e9837d25b4dbd3d0770260667bb0f3c78",
+    "backup-maintenance.sh": "7ff8175ab8ac59e9565672bb7493be817adff7c39dbf38092c252c94dd3af4a0",
+    "restore-check.sh": "27e8e31cb85240fe150e9cb2a1a85c6cdb435a41a55e796491cc8b6cc0dda5d4",
+    "test-isolated-restoration.mjs": "9e8842c531e7cdb4562c7162e0cf913fe10eaabf21601f89248d5637a77de08c"
+  },
+  "cleanupComplete": true
+}

@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-
+import { expect, test } from './fixtures.js';
 import { loginAs } from './helpers.js';
 
 test('un visiteur est redirigé vers la connexion depuis l’espace client', async ({ page }) => {

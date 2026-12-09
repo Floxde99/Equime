@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-
+import { expect, test } from './fixtures.js';
 import { clickSidebarLink, loginAs } from './helpers.js';
 
 test('un moniteur consulte le carnet de santé et les incidents', async ({ page }) => {

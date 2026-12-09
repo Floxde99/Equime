@@ -19,22 +19,32 @@ export function deleteRider(id) {
   return api.delete(`/riders/${id}`);
 }
 
-/** @param {string} riderId @param {'medical_certificate' | 'license'} docType @param {File} file @param {boolean} [medicalConsent] @param {string} [expiresAt] */
-export function uploadRiderDocument(riderId, docType, file, medicalConsent, expiresAt) {
+/** @param {string} riderId @param {File} file @param {string} expiresAt */
+export function uploadLicense(riderId, file, expiresAt) {
   const form = new FormData();
   form.append('file', file);
-  if (medicalConsent) form.append('medicalConsent', 'true');
-  if (expiresAt) form.append('expiresAt', expiresAt);
-  return api.upload(`/riders/${riderId}/documents/${docType}`, form).then((r) => r.rider);
+  form.append('expiresAt', expiresAt);
+  return api.upload(`/riders/${riderId}/documents/license`, form).then((r) => r.rider);
 }
 
 /**
- * Récupère un justificatif déjà téléversé (le sien), pour relecture.
- * @param {string} riderId @param {'medical_certificate' | 'license'} docType
+ * Déclaration du certificat médical ou du questionnaire de santé : aucun
+ * fichier n'est envoyé, le club vérifie l'original (ADR 010).
+ * @param {string} riderId @param {string} expiresAt
+ */
+export function declareMedicalCertificate(riderId, expiresAt) {
+  return api
+    .put(`/riders/${riderId}/medical-declaration`, { attestation: true, expiresAt })
+    .then((r) => r.rider);
+}
+
+/**
+ * Récupère la licence déjà téléversée (la sienne), pour relecture.
+ * @param {string} riderId
  * @returns {Promise<Blob>}
  */
-export function fetchRiderDocument(riderId, docType) {
-  return apiFetchBlob(`/riders/${riderId}/documents/${docType}`);
+export function fetchLicenseDocument(riderId) {
+  return apiFetchBlob(`/riders/${riderId}/documents/license`);
 }
 
 /** @param {string} riderId */

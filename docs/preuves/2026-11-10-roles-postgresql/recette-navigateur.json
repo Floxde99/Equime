@@ -1,0 +1,480 @@
+{
+  "status": "Résultats individuels observés sur trois exécutions interrompues. Aucun rapport final global Playwright.",
+  "desktop": 39,
+  "mobile": 39,
+  "sourceLogSha256": {
+    "recette-mixte-interrompue": "d9c7f8a130c6715b1e8f28901b51b1b801e62edd73b55e02d5ad763caae01902",
+    "reprise-stripe-interrompue": "2df24a0eaad2de9119b06e04a4045cf761deb1b595e8a65815d863249210cd81",
+    "recette-mobile-fermeture-interrompue": "8600edeaf98a80d31636be969a73d603de6c2b4cc2b59b64ff7edd780109c8f4"
+  },
+  "scenarios": [
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:347:1 › la cavalerie affiche la semaine de Marseille sans cumuler les autres semaines ni le compteur historique",
+      "duration": "5.0s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:403:1 › le club renseigne les mêmes plages de travail chaque jour du stage et les retrouve après rechargement",
+      "duration": "3.6s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:468:1 › la récupération exige une confirmation, révoque les sessions et refuse un lien déjà utilisé",
+      "duration": "2.5s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:548:1 › une naissance effacée reste inconnue et ne permet pas une déclaration de santé implicite",
+      "duration": "2.5s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:593:1 › la famille modifie son profil et retrouve ses coordonnées après rechargement",
+      "duration": "3.3s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:631:1 › la famille retrouve les coordonnées d’émission après une modification de profil",
+      "duration": "2.1s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:647:1 › la famille supprime son compte avec effacement des cavaliers et révocation sans altérer sa facture",
+      "duration": "4.7s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:701:1 › le club valide la santé et refuse une licence avec deux décisions journalisées",
+      "duration": "2.4s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:760:1 › une adresse oubliée bloque le stage puis une opposition explicite permet sa facture",
+      "duration": "3.0s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:823:1 › le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "duration": "5.4s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:925:1 › le dialogue de remboursement reste utilisable à 320 px et au clavier",
+      "duration": "3.1s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:985:1 › réserver puis annoncer une absence actualise le quota et rend la place",
+      "duration": "2.6s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1019:1 › une inscription au stage retire le cours en conflit et son annulation rend la proposition",
+      "duration": "2.3s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1063:1 › déconnexion, autre compte et rechargement isolent les données de famille",
+      "duration": "1.9s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1084:1 › une panne temporaire du refresh propose de réessayer sans perdre le cookie de session",
+      "duration": "1.3s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1114:1 › publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "duration": "6.9s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1218:1 › une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "duration": "2.5s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1269:1 › les engagements saisonniers débitent une réservation et rendent la séance après absence",
+      "duration": "3.0s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1315:1 › les paiements partiels conservent les droits et les engagements sont consultables par le club",
+      "duration": "2.5s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1366:1 › le bénévolat conserve l’inscription personnelle et libère la place après désinscription",
+      "duration": "1.6s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1389:1 › le bénévolat conserve la visibilité personnelle après un changement de compte",
+      "duration": "2.0s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1409:1 › le bénévolat refuse la suppression admin d’une mission occupée et permet de fermer le dialogue",
+      "duration": "1.5s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1428:1 › la vitrine affiche les forfaits publiés et l’admin crée une facture ponctuelle explicite",
+      "duration": "6.0s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1528:1 › le planning refuse un moniteur occupé, conserve la saisie et accepte le créneau suivant",
+      "duration": "2.9s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1601:3 › cours ponctuels et fermetures à Marseille › le planning refuse un cours ponctuel fermé, conserve la saisie et accepte le jour de reprise",
+      "duration": "3.6s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/booking-session.spec.js:1653:3 › séries à heure de Marseille › le formulaire génère une série à la même heure locale après le changement d’heure",
+      "duration": "2.8s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/checkout-attempts.spec.js:114:1 › le club consulte les auteurs et effets des vérifications sans confondre répétition et encaissement",
+      "duration": "5.2s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/event-readiness.spec.js:118:1 › la famille attend l’organisation du stage puis peut s’inscrire après sa réparation par le club",
+      "duration": "12.6s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/event-resources.spec.js:98:1 › le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture",
+      "duration": "12.2s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/financial-movements.spec.js:103:1 › exporter une échéance actuelle et un remboursement ancien par mouvement conserve les comptes",
+      "duration": "7.6s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/horse-photos.spec.js:66:1 › la fiche signale les erreurs photo, conserve le portrait, permet de reprendre et protège le suivi du cheval",
+      "duration": "7.8s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/horse-reassignment.spec.js:142:1 › la mise au repos remplace automatiquement la monture du cours futur sans désinscrire le cavalier",
+      "duration": "5.4s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/horse-reassignment.spec.js:166:1 › sans monture disponible la cloche conserve une alerte lisible et les inscriptions du cours",
+      "duration": "8.1s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/planning-attention.spec.js:119:1 › suspendre un moniteur signale ses séances et permet un remplacement sans altérer les inscrits",
+      "duration": "14.0s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/public-catalog.spec.js:22:1 › la vitrine distingue le chargement d’un calendrier vide sans événement fictif",
+      "duration": "4.7s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/public-catalog.spec.js:53:1 › une erreur du catalogue permet de réessayer et affiche ensuite le véritable événement au jour du club",
+      "duration": "3.5s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/public-catalog.spec.js:90:3 › dates civiles des forfaits › le visiteur à UTC+14 voit les mêmes bornes de saison que le club",
+      "duration": "3.4s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/rider-planning-attention.spec.js:221:1 › corriger le niveau conserve séance, monture et facture et signale les incompatibilités au club",
+      "duration": "9.8s",
+      "run": "recette-mixte-interrompue"
+    },
+    {
+      "project": "desktop",
+      "scenario": "playwright/isolated/checkout-attempts.spec.js:171:1 › le club retrouve une tentative et conserve sa référence lorsque Stripe n’est pas configuré",
+      "duration": "14.3s",
+      "run": "reprise-stripe-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:347:1 › la cavalerie affiche la semaine de Marseille sans cumuler les autres semaines ni le compteur historique",
+      "duration": "7.0s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:403:1 › le club renseigne les mêmes plages de travail chaque jour du stage et les retrouve après rechargement",
+      "duration": "4.1s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:468:1 › la récupération exige une confirmation, révoque les sessions et refuse un lien déjà utilisé",
+      "duration": "3.2s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:548:1 › une naissance effacée reste inconnue et ne permet pas une déclaration de santé implicite",
+      "duration": "2.8s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:593:1 › la famille modifie son profil et retrouve ses coordonnées après rechargement",
+      "duration": "3.6s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:631:1 › la famille retrouve les coordonnées d’émission après une modification de profil",
+      "duration": "3.1s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:647:1 › la famille supprime son compte avec effacement des cavaliers et révocation sans altérer sa facture",
+      "duration": "3.4s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:701:1 › le club valide la santé et refuse une licence avec deux décisions journalisées",
+      "duration": "2.6s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:760:1 › une adresse oubliée bloque le stage puis une opposition explicite permet sa facture",
+      "duration": "3.5s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:823:1 › le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "duration": "6.1s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:925:1 › le dialogue de remboursement reste utilisable à 320 px et au clavier",
+      "duration": "4.7s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:985:1 › réserver puis annoncer une absence actualise le quota et rend la place",
+      "duration": "4.3s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1019:1 › une inscription au stage retire le cours en conflit et son annulation rend la proposition",
+      "duration": "6.2s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1063:1 › déconnexion, autre compte et rechargement isolent les données de famille",
+      "duration": "3.8s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1084:1 › une panne temporaire du refresh propose de réessayer sans perdre le cookie de session",
+      "duration": "1.9s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1114:1 › publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "duration": "12.0s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1218:1 › une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "duration": "4.2s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1269:1 › les engagements saisonniers débitent une réservation et rendent la séance après absence",
+      "duration": "4.5s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1315:1 › les paiements partiels conservent les droits et les engagements sont consultables par le club",
+      "duration": "3.6s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1366:1 › le bénévolat conserve l’inscription personnelle et libère la place après désinscription",
+      "duration": "2.6s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1389:1 › le bénévolat conserve la visibilité personnelle après un changement de compte",
+      "duration": "2.3s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1409:1 › le bénévolat refuse la suppression admin d’une mission occupée et permet de fermer le dialogue",
+      "duration": "1.6s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1428:1 › la vitrine affiche les forfaits publiés et l’admin crée une facture ponctuelle explicite",
+      "duration": "5.7s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1528:1 › le planning refuse un moniteur occupé, conserve la saisie et accepte le créneau suivant",
+      "duration": "3.9s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1601:3 › cours ponctuels et fermetures à Marseille › le planning refuse un cours ponctuel fermé, conserve la saisie et accepte le jour de reprise",
+      "duration": "3.4s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/booking-session.spec.js:1653:3 › séries à heure de Marseille › le formulaire génère une série à la même heure locale après le changement d’heure",
+      "duration": "3.3s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/checkout-attempts.spec.js:114:1 › le club consulte les auteurs et effets des vérifications sans confondre répétition et encaissement",
+      "duration": "3.7s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/checkout-attempts.spec.js:171:1 › le club retrouve une tentative et conserve sa référence lorsque Stripe n’est pas configuré",
+      "duration": "5.4s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/event-readiness.spec.js:118:1 › la famille attend l’organisation du stage puis peut s’inscrire après sa réparation par le club",
+      "duration": "4.6s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/event-resources.spec.js:98:1 › le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture",
+      "duration": "9.0s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/financial-movements.spec.js:103:1 › exporter une échéance actuelle et un remboursement ancien par mouvement conserve les comptes",
+      "duration": "5.8s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/horse-photos.spec.js:66:1 › la fiche signale les erreurs photo, conserve le portrait, permet de reprendre et protège le suivi du cheval",
+      "duration": "4.5s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/horse-reassignment.spec.js:142:1 › la mise au repos remplace automatiquement la monture du cours futur sans désinscrire le cavalier",
+      "duration": "2.7s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/horse-reassignment.spec.js:166:1 › sans monture disponible la cloche conserve une alerte lisible et les inscriptions du cours",
+      "duration": "1.9s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/planning-attention.spec.js:119:1 › suspendre un moniteur signale ses séances et permet un remplacement sans altérer les inscrits",
+      "duration": "3.5s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/public-catalog.spec.js:22:1 › la vitrine distingue le chargement d’un calendrier vide sans événement fictif",
+      "duration": "845ms",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/public-catalog.spec.js:53:1 › une erreur du catalogue permet de réessayer et affiche ensuite le véritable événement au jour du club",
+      "duration": "2.5s",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/public-catalog.spec.js:90:3 › dates civiles des forfaits › le visiteur à UTC+14 voit les mêmes bornes de saison que le club",
+      "duration": "953ms",
+      "run": "recette-mobile-fermeture-interrompue"
+    },
+    {
+      "project": "mobile",
+      "scenario": "playwright/isolated/rider-planning-attention.spec.js:221:1 › corriger le niveau conserve séance, monture et facture et signale les incompatibilités au club",
+      "duration": "7.1s",
+      "run": "recette-mobile-fermeture-interrompue"
+    }
+  ]
+}

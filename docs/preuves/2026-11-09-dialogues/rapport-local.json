@@ -1,0 +1,62 @@
+{
+  "sourceSha256": "c06c3dfd85447e876c3b815236c625d433c0c00d7ccaefa1246b732c19b9457f",
+  "mode": "production-web",
+  "stats": {
+    "startTime": "2026-11-09T09:36:17.668Z",
+    "duration": 250601.155,
+    "expected": 4,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "results": [
+    {
+      "title": "le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration": 23740,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "title": "le dialogue de remboursement reste utilisable à 320 px et au clavier",
+      "project": "desktop",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration": 11571,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "title": "le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration": 27230,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "title": "le dialogue de remboursement reste utilisable à 320 px et au clavier",
+      "project": "mobile",
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration": 11715,
+          "retry": 0
+        }
+      ]
+    }
+  ]
+}

@@ -17,3 +17,6 @@ docs
 terminals
 playwright-report
 test-results
+**/test-results
+tmp/pdfs
+output/pdf

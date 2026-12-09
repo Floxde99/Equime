@@ -12,6 +12,7 @@ import {
   accessTokenFor,
   authHeader,
   createUser,
+  createHorseWorkFixture,
   familyIdOf,
   resetAuthTables,
   resetCoreTables,
@@ -238,7 +239,7 @@ describe('Cavalerie — carnet de santé', () => {
 
 describe('Cavalerie — alertes de charge', () => {
   it('ne retourne que les chevaux au-dessus du seuil', async () => {
-    await prisma.horse.create({
+    const saturated = await prisma.horse.create({
       data: {
         name: 'Saturé',
         weeklyLoadHours: 11,
@@ -254,6 +255,17 @@ describe('Cavalerie — alertes de charge', () => {
         maxWeeklyLoadHours: 12,
       },
     });
+
+    const rider = await prisma.rider.create({
+      data: {
+        familyId,
+        firstName: 'Charge',
+        lastName: 'Fictive',
+        birthdate: new Date('2012-01-01'),
+        level: 'galop_2',
+      },
+    });
+    await createHorseWorkFixture(saturated.id, rider.id, new Date(), 11);
 
     const res = await request(app).get('/api/v1/horses/load-alerts').set(authHeader(adminToken));
 

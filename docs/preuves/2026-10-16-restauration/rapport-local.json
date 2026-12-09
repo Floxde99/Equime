@@ -1,0 +1,40 @@
+{
+  "startedAt": "2026-10-16T14:13:51.490Z",
+  "completedAt": "2026-10-16T14:14:15.333Z",
+  "durationSeconds": 23.843,
+  "migrationCount": 32,
+  "syntheticDataTablesCompared": 10,
+  "syntheticFilesCompared": 2,
+  "schemaConstraintsIndexesTriggersFunctionsCompared": true,
+  "fullBackupRestore": "passed",
+  "sqlWithoutSchemaRefused": true,
+  "corruptedArchiveRefused": true,
+  "sourceUnchanged": true,
+  "baseFixtureCounts": {
+    "users": 0,
+    "families": 0,
+    "riders": 0,
+    "horses": 0,
+    "courses": 0,
+    "events": 0,
+    "invoices": 0,
+    "spaces": 0,
+    "items": 0,
+    "installments": 0,
+    "refunds": 0,
+    "tasks": 0,
+    "attempts": 0,
+    "recoveries": 0
+  },
+  "limitations": [
+    "Transport Compose adapté vers deux conteneurs de recette fixes",
+    "Aucun redémarrage applicatif ni stockage distant",
+    "Pas de preuve de cohérence temporelle base/fichiers sous écritures concurrentes"
+  ],
+  "scripts": {
+    "backup-instance.sh": "a61ee042b36edf3de4bd245811d0b5fc72eb6c1a389df30c3ffe95c019bd812d",
+    "restore-check.sh": "4b252caa7de46b4a5dcc68bf6fd2fc48b07d1f32bb2cf6d6bd8404e935531f46",
+    "test-isolated-restoration.mjs": "92744ccbf84b4f881513e80b782e06ff10df4e757ff6633329eeae5b15478458"
+  },
+  "cleanupComplete": true
+}

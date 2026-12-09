@@ -2,6 +2,8 @@
 /**
  * Service bénévolat — CRUD admin et inscriptions client.
  */
+import { volunteerMissionStateSchema } from '@equime/shared';
+
 import { AppError } from '../lib/appError.js';
 import { prisma } from '../lib/prisma.js';
 
@@ -25,12 +27,43 @@ function formatMission(mission) {
   };
 }
 
-export async function listVolunteerMissions() {
+export async function listVolunteerMissions(viewer) {
   const missions = await prisma.volunteerMission.findMany({
     select: MISSION_SELECT,
     orderBy: { startAt: 'asc' },
   });
-  return missions.map(formatMission);
+  const ownSignups = viewer
+    ? await prisma.volunteerSignup.findMany({
+        where: { userId: viewer.id },
+        select: { missionId: true },
+      })
+    : [];
+  const signedIds = new Set(ownSignups.map((signup) => signup.missionId));
+  const now = new Date();
+  return missions.map((mission) => {
+    const formatted = formatMission(mission);
+    const isSignedUp = signedIds.has(mission.id);
+    return {
+      ...formatted,
+      isSignedUp,
+      canSignup:
+        viewer?.role === 'client' &&
+        !isSignedUp &&
+        mission.startAt > now &&
+        formatted.remainingSlots > 0,
+      canCancelSignup: viewer?.role === 'client' && isSignedUp && mission.startAt > now,
+    };
+  });
+}
+
+async function lockMission(tx, missionId) {
+  await tx.$queryRaw`SELECT id FROM "volunteer_missions" WHERE id = ${missionId} FOR UPDATE`;
+  const mission = await tx.volunteerMission.findUnique({
+    where: { id: missionId },
+    select: MISSION_SELECT,
+  });
+  if (!mission) throw AppError.notFound('Mission introuvable');
+  return mission;
 }
 
 /** @param {object} input */
@@ -50,18 +83,36 @@ export async function createVolunteerMission(input) {
 
 /** @param {string} missionId @param {Partial<object>} input */
 export async function updateVolunteerMission(missionId, input) {
-  await prisma.volunteerMission.findUniqueOrThrow({ where: { id: missionId } });
-  const mission = await prisma.volunteerMission.update({
-    where: { id: missionId },
-    data: input,
-    select: MISSION_SELECT,
+  const mission = await prisma.$transaction(async (tx) => {
+    const existing = await lockMission(tx, missionId);
+    const merged = {
+      ...existing,
+      ...input,
+      description: input.description ?? existing.description ?? undefined,
+    };
+    const parsed = volunteerMissionStateSchema.safeParse(merged);
+    if (!parsed.success) throw AppError.badRequest(parsed.error.issues[0].message);
+    if (merged.slots < existing._count.signups)
+      throw AppError.conflict(
+        'Le nombre de places ne peut pas être inférieur au nombre de bénévoles inscrits'
+      );
+    return tx.volunteerMission.update({
+      where: { id: missionId },
+      data: input,
+      select: MISSION_SELECT,
+    });
   });
   return formatMission(mission);
 }
 
 /** @param {string} missionId */
 export async function deleteVolunteerMission(missionId) {
-  await prisma.volunteerMission.delete({ where: { id: missionId } });
+  await prisma.$transaction(async (tx) => {
+    const mission = await lockMission(tx, missionId);
+    if (mission._count.signups > 0)
+      throw AppError.conflict('Impossible de supprimer une mission avec des bénévoles inscrits');
+    await tx.volunteerMission.delete({ where: { id: missionId } });
+  });
 }
 
 /**
@@ -70,11 +121,8 @@ export async function deleteVolunteerMission(missionId) {
  */
 export async function signupVolunteerMission(missionId, userId) {
   return prisma.$transaction(async (tx) => {
-    const mission = await tx.volunteerMission.findUnique({
-      where: { id: missionId },
-      include: { _count: { select: { signups: true } } },
-    });
-    if (!mission) throw AppError.notFound('Mission introuvable');
+    const mission = await lockMission(tx, missionId);
+    if (mission.startAt <= new Date()) throw AppError.badRequest('Cette mission a déjà commencé');
 
     const existing = await tx.volunteerSignup.findUnique({
       where: { missionId_userId: { missionId, userId } },
@@ -92,5 +140,17 @@ export async function signupVolunteerMission(missionId, userId) {
         mission: { select: { id: true, title: true } },
       },
     });
+  });
+}
+
+/** Désinscription de son propre compte uniquement ; aucun identifiant tiers transmis. */
+export async function cancelVolunteerSignup(missionId, userId) {
+  await prisma.$transaction(async (tx) => {
+    const mission = await lockMission(tx, missionId);
+    if (mission.startAt <= new Date())
+      throw AppError.badRequest(
+        'Une mission commencée ne peut plus être quittée depuis cet espace'
+      );
+    await tx.volunteerSignup.deleteMany({ where: { missionId, userId } });
   });
 }

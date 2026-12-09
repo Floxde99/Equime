@@ -19,6 +19,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
+      - name: Tester les contrôles de sécurité CI
+        run: npm run test:tooling
       # Audit des dépendances de production. Le script permet de documenter
       # des exceptions nominatives et datées (scripts/audit-ci.mjs) au lieu
       # d'abaisser le seuil global, qui masquerait les vulnérabilités futures.
@@ -32,20 +34,20 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_USER: equime
-          POSTGRES_PASSWORD: equime_dev_password
+          POSTGRES_USER: equime_test
+          POSTGRES_PASSWORD: local_test_only
           POSTGRES_DB: equime_test
         ports:
-          - 5432:5432
+          - 55432:5432
         options: >-
-          --health-cmd "pg_isready -U equime -d equime_test"
+          --health-cmd "pg_isready -U equime_test -d equime_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
       redis:
         image: redis:7-alpine
         ports:
-          - 6379:6379
+          - 56379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -63,8 +65,10 @@ jobs:
       - name: Run tests with coverage
         run: npx -w apps/api vitest run --coverage
         env:
-          DATABASE_URL_TEST: postgresql://equime:equime_dev_password@localhost:5432/equime_test
-          REDIS_URL_TEST: redis://localhost:6379/1
+          DATABASE_URL_TEST: postgresql://equime_test:local_test_only@127.0.0.1:55432/equime_test
+          REDIS_URL_TEST: redis://127.0.0.1:56379/1
+      - name: Run frontend unit tests
+        run: npm run test -w apps/web
       - name: Upload coverage report
         uses: actions/upload-artifact@v7
         with:
@@ -102,24 +106,52 @@ jobs:
       - run: npm ci
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
-      - name: Start E2E stack
-        run: npm run e2e:stack
-      - name: Prepare database and seed
-        run: npm run e2e:prepare
-        env:
-          DATABASE_URL: postgresql://equime:equime_dev_password@localhost:5432/equime
-          REDIS_URL: redis://localhost:6379
-      - name: Run Playwright suite
+      - name: Run seeded Playwright suite on isolated services
         run: npm run e2e
-        env:
-          PLAYWRIGHT_EXTERNAL_STACK: '1'
-          PLAYWRIGHT_BASE_URL: http://127.0.0.1:5173
+      - name: Run isolated booking and session regressions (desktop and mobile)
+        run: npm run test:isolated:e2e -- --production-web --restricted-db
+      - name: Rehearse acceptance journeys on isolated demonstration data
+        run: npm run test:recette:locale
+      - name: Build release images for container checks
+        run: |
+          docker build --load --target prod -f apps/api/Dockerfile -t equime-cda-api:local .
+          docker build --load --target api-build -f apps/api/Dockerfile -t equime-cda-migrate:local .
+          docker build --load --target prod -f apps/web/Dockerfile -t equime-cda-web:local .
+          docker pull rclone/rclone:1.76.0
+      - name: Verify the web image and API on isolated services
+        run: node scripts/test-isolated-web-container.mjs
+      - name: Upload web container evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-container-${{ github.sha }}
+          path: test-results/web-container/latest.json
+          if-no-files-found: error
+      - name: Verify backup and restoration on isolated synthetic data
+        run: npm run test:isolated:restoration -- --api-recovery
+      - name: Upload isolated restoration evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: restoration-isolated-${{ github.sha }}
+          path: test-results/restoration/latest.json
+      - name: Upload isolated browser evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-isolated
+          path: test-results/isolated
       - name: Upload Playwright report
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
-          path: playwright-report
+          path: test-results/seeded-isolated
+      - name: Upload acceptance rehearsal evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: acceptance-isolated
+          path: test-results/acceptance-isolated
 
   # ============================================================
   # Déploiement continu sur le VPS.
@@ -148,6 +180,7 @@ jobs:
       group: deploy-preprod
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v7
       - name: Préparer la connexion SSH
         run: |
           mkdir -p ~/.ssh
@@ -156,10 +189,13 @@ jobs:
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
       - name: Déployer
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            'set -e; cd /apps/projects/equime-preprod && git pull --ff-only && bash scripts/deploy-vps.sh preprod'
+            "bash -s -- preprod '$DEPLOY_SHA' /apps/projects/equime-preprod" < scripts/prepare-deployment.sh
       - name: Nettoyer la clé
         if: ${{ always() }}
         run: rm -f ~/.ssh/deploy_key
@@ -179,6 +215,7 @@ jobs:
       group: deploy-prod
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v7
       - name: Préparer la connexion SSH
         run: |
           mkdir -p ~/.ssh
@@ -187,10 +224,13 @@ jobs:
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
       - name: Déployer
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            'set -e; cd /apps/projects/equime-prod && git pull --ff-only && bash scripts/deploy-vps.sh prod'
+            "bash -s -- prod '$DEPLOY_SHA' /apps/projects/equime-prod" < scripts/prepare-deployment.sh
       - name: Nettoyer la clé
         if: ${{ always() }}
         run: rm -f ~/.ssh/deploy_key

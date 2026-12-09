@@ -1,4 +1,4 @@
-import { COURSE_STATUS_LABELS } from '@equime/shared';
+import { clubCivilTime, COURSE_STATUS_LABELS } from '@equime/shared';
 
 /**
  * Mapping statut cours → token sémantique (design system §5).
@@ -43,16 +43,15 @@ export function planningSlotWindow(events = []) {
     if (event?.start) {
       const start = new Date(event.start);
       if (!Number.isNaN(start.getTime())) {
-        minHour = Math.min(minHour, start.getHours());
+        minHour = Math.min(minHour, new Date(clubCivilTime(start)).getUTCHours());
       }
     }
     if (event?.end) {
       const end = new Date(event.end);
       if (!Number.isNaN(end.getTime())) {
-        const roundedUp =
-          end.getMinutes() > 0 || end.getSeconds() > 0 || end.getMilliseconds() > 0
-            ? end.getHours() + 1
-            : end.getHours();
+        const civil = clubCivilTime(end);
+        const hour = new Date(civil).getUTCHours();
+        const roundedUp = hour + Number(civil % 3600000 !== 0);
         maxHour = Math.max(maxHour, roundedUp);
       }
     }

@@ -18,11 +18,3 @@ export function formatEventPrice(cents) {
   if (Number(cents) === 0) return 'Gratuit';
   return formatEuroCents(cents);
 }
-
-/**
- * Tarif de formule : quota mensuel (`sessionsPerWeek * 4`), libellé « / mois ».
- * @param {number} cents
- */
-export function formatMonthlyPlanPrice(cents) {
-  return `${formatEuroCents(cents)} / mois`;
-}

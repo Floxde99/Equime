@@ -138,4 +138,5 @@ export const NOTIFICATION_TYPE_LABELS = Object.freeze({
   course_enrolled: 'Inscription à un cours',
   course_cancelled: 'Cours annulé',
   rider_absence: 'Absence signalée',
+  horse_assignment_attention: 'Monture à remplacer',
 });

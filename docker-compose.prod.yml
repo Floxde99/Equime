@@ -50,11 +50,11 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
       target: api-build
-    env_file: .env.prod
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_APP_URL: ${DATABASE_APP_URL:?DATABASE_APP_URL requis}
     working_dir: /app/apps/api
-    command: ['npx', 'prisma', 'migrate', 'deploy']
+    command: ['node', 'scripts/deploy-database.js']
     restart: 'no'
     depends_on:
       postgres:
@@ -66,12 +66,55 @@ services:
       dockerfile: apps/api/Dockerfile
       target: prod
     restart: unless-stopped
-    env_file: .env.prod
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health/ready', { signal: AbortSignal.timeout(1000) }).then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 15s
+    # Liste explicite. Le compte propriétaire ne doit pas entrer dans le conteneur API.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PORT: '3000'
+      DATABASE_URL: ${DATABASE_APP_URL:?DATABASE_APP_URL requis}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET requis}
+      CORS_ORIGIN: ${CORS_ORIGIN:?CORS_ORIGIN requis}
+      APP_URL: ${APP_URL:?APP_URL requis}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ACCESS_TOKEN_TTL_MIN: ${ACCESS_TOKEN_TTL_MIN:-15}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@equime.local}
+      CLUB_NAME: ${CLUB_NAME:-Equime}
+      CLUB_ADDRESS: ${CLUB_ADDRESS:-12 chemin des Écuries, 31000 Toulouse}
+      CLUB_PHONE: ${CLUB_PHONE:-05 61 00 00 00}
+      CLUB_EMAIL: ${CLUB_EMAIL:-contact@equime.local}
+      CLUB_LEGAL_NAME: ${CLUB_LEGAL_NAME:-}
+      CLUB_LEGAL_FORM: ${CLUB_LEGAL_FORM:-}
+      CLUB_REGISTRATION: ${CLUB_REGISTRATION:-}
+      CLUB_PUBLICATION_DIRECTOR: ${CLUB_PUBLICATION_DIRECTOR:-}
+      CLUB_MEDIATOR: ${CLUB_MEDIATOR:-}
+      HOST_NAME: ${HOST_NAME:-}
+      HOST_ADDRESS: ${HOST_ADDRESS:-}
+      HOST_PHONE: ${HOST_PHONE:-}
+      SOFTWARE_PROVIDER: ${SOFTWARE_PROVIDER:-}
+      LEGAL_DEMO_INSTANCE: ${LEGAL_DEMO_INSTANCE:-false}
+      CLUB_VAT_RATE_BP: ${CLUB_VAT_RATE_BP:-0}
+      CLUB_VAT_NUMBER: ${CLUB_VAT_NUMBER:-}
+      CLUB_VAT_EXEMPTION_MENTION: ${CLUB_VAT_EXEMPTION_MENTION:-TVA non applicable, article 293 B du CGI}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_CURRENCY: ${STRIPE_CURRENCY:-eur}
+      STRIPE_CONNECTED_ACCOUNT_ID: ${STRIPE_CONNECTED_ACCOUNT_ID:-}
+      STRIPE_APPLICATION_FEE_BPS: ${STRIPE_APPLICATION_FEE_BPS:-0}
       UPLOAD_DIR: /app/uploads
     ports:
       - '127.0.0.1:3001:3000'
@@ -94,7 +137,8 @@ services:
     ports:
       - '127.0.0.1:8081:80'
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   postgres-prod-data:

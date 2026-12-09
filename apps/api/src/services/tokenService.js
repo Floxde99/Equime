@@ -25,7 +25,7 @@ import { AppError } from '../lib/appError.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
 
-/** @typedef {{ sub: string, role: string, jti: string }} AccessPayload */
+/** @typedef {{ sub: string, role: string, jti: string, sessionVersion: number }} AccessPayload */
 
 const ACCESS_TTL_SEC = env.ACCESS_TOKEN_TTL_MIN * 60;
 const REFRESH_TTL_MS = env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -58,12 +58,16 @@ export function hashToken(token) {
  */
 export function signAccessToken(user) {
   const jti = randomUUID();
-  const token = jwt.sign({ role: user.role }, env.JWT_ACCESS_SECRET, {
-    subject: user.id,
-    jwtid: jti,
-    expiresIn: ACCESS_TTL_SEC,
-    issuer: 'equime-api',
-  });
+  const token = jwt.sign(
+    { role: user.role, sessionVersion: user.sessionVersion ?? 0 },
+    env.JWT_ACCESS_SECRET,
+    {
+      subject: user.id,
+      jwtid: jti,
+      expiresIn: ACCESS_TTL_SEC,
+      issuer: 'equime-api',
+    }
+  );
   return { token, jti };
 }
 
@@ -77,7 +81,23 @@ export function verifyAccessToken(token) {
   const payload = /** @type {jwt.JwtPayload} */ (
     jwt.verify(token, env.JWT_ACCESS_SECRET, { issuer: 'equime-api', algorithms: ['HS256'] })
   );
-  return { sub: String(payload.sub), role: String(payload.role), jti: String(payload.jti) };
+  if (
+    typeof payload.sub !== 'string' ||
+    !payload.sub ||
+    typeof payload.jti !== 'string' ||
+    !payload.jti ||
+    typeof payload.role !== 'string' ||
+    !Number.isSafeInteger(payload.sessionVersion) ||
+    payload.sessionVersion < 0
+  ) {
+    throw new jwt.JsonWebTokenError('Invalid session claims');
+  }
+  return {
+    sub: payload.sub,
+    role: payload.role,
+    jti: payload.jti,
+    sessionVersion: payload.sessionVersion,
+  };
 }
 
 // --- Blacklist Redis ---
@@ -92,26 +112,25 @@ export async function blacklistAccessToken(jti, ttlSec = ACCESS_TTL_SEC) {
 }
 
 /**
- * Blackliste toutes les sessions d'un utilisateur (bannissement) pendant la
- * durée de vie maximale d'un access token : combiné à la révocation des
- * refresh tokens, l'éviction est effective immédiatement.
- * @param {string} userId
- */
-export async function blacklistUser(userId) {
-  await redis.set(`blacklist:user:${userId}`, '1', 'EX', ACCESS_TTL_SEC);
-}
-
-/**
  * Un access token est-il révoqué (logout, réutilisation, ban) ?
  * @param {AccessPayload} payload
  * @returns {Promise<boolean>}
  */
 export async function isBlacklisted(payload) {
-  const [byJti, byUser] = await redis.mget(
-    `blacklist:jti:${payload.jti}`,
-    `blacklist:user:${payload.sub}`
+  // Suspension et révocation globale sont persistées en SQL ; les anciennes clés
+  // utilisateur ne doivent pas suspendre à nouveau un compte après sa réactivation.
+  if ((await redis.get(`blacklist:jti:${payload.jti}`)) !== null) return true;
+  const user = await prisma.user.findUnique({
+    where: { id: payload.sub },
+    select: { sessionVersion: true, role: true, banned: true, anonymizedAt: true },
+  });
+  return (
+    !user ||
+    user.banned ||
+    Boolean(user.anonymizedAt) ||
+    user.role !== payload.role ||
+    user.sessionVersion !== payload.sessionVersion
   );
-  return byJti !== null || byUser !== null;
 }
 
 // --- Persistance des refresh tokens ---
@@ -124,11 +143,23 @@ export async function isBlacklisted(payload) {
  * @returns {Promise<{ accessToken: string, refreshToken: string, familyId: string }>}
  */
 export async function issueTokenPair(user, context = {}) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${user.id} FOR UPDATE`;
+    const current = await tx.user.findUnique({ where: { id: user.id } });
+    if (!current || current.banned || current.anonymizedAt)
+      throw AppError.unauthorized('Compte indisponible');
+    if (context.expectedPasswordHash && current.passwordHash !== context.expectedPasswordHash)
+      throw AppError.unauthorized('Les identifiants ont changé. Reconnectez-vous.');
+    return persistTokenPair(tx, current, context);
+  });
+}
+
+async function persistTokenPair(tx, user, context = {}) {
   const familyId = context.familyId ?? randomUUID();
   const { token: accessToken, jti } = signAccessToken(user);
   const refreshToken = generateRefreshToken();
 
-  await prisma.refreshToken.create({
+  await tx.refreshToken.create({
     data: {
       userId: user.id,
       tokenHash: hashToken(refreshToken),
@@ -149,16 +180,29 @@ export async function issueTokenPair(user, context = {}) {
  * @param {string} familyId
  */
 export async function revokeFamily(familyId) {
-  const active = await prisma.refreshToken.findMany({
-    where: { familyId, revokedAt: null },
-    select: { accessJti: true },
-  });
-  await prisma.refreshToken.updateMany({
-    where: { familyId, revokedAt: null },
-    data: { revokedAt: new Date() },
+  const recent = await prisma.$transaction(async (tx) => {
+    const owner = await tx.refreshToken.findFirst({
+      where: { familyId },
+      select: { userId: true },
+    });
+    if (!owner) return [];
+    await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${owner.userId} FOR UPDATE`;
+    // Consommer un refresh lors d'une rotation ne révoque pas son access token.
+    const recent = await tx.refreshToken.findMany({
+      where: {
+        familyId,
+        createdAt: { gte: new Date(Date.now() - ACCESS_TTL_SEC * 1000) },
+      },
+      select: { accessJti: true },
+    });
+    await tx.refreshToken.updateMany({
+      where: { familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return recent;
   });
   await Promise.all(
-    active.filter((t) => t.accessJti).map((t) => blacklistAccessToken(String(t.accessJti)))
+    recent.filter((t) => t.accessJti).map((t) => blacklistAccessToken(String(t.accessJti)))
   );
 }
 
@@ -168,17 +212,19 @@ export async function revokeFamily(familyId) {
  * @param {string} userId
  */
 export async function revokeAllUserTokens(userId) {
-  const active = await prisma.refreshToken.findMany({
-    where: { userId, revokedAt: null },
-    select: { accessJti: true },
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+    await revokeUserSessionsInTransaction(tx, userId);
   });
-  await prisma.refreshToken.updateMany({
+}
+
+/** Verrou utilisateur acquis avant l'appel ; aucun cache Redis nécessaire à la révocation globale. */
+export async function revokeUserSessionsInTransaction(tx, userId) {
+  await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
+  await tx.refreshToken.updateMany({
     where: { userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
-  await Promise.all(
-    active.filter((t) => t.accessJti).map((t) => blacklistAccessToken(String(t.accessJti)))
-  );
 }
 
 /** @type {Set<string>} Hashes de refresh en cours de rotation dans ce process */
@@ -231,54 +277,70 @@ export async function rotateRefreshToken(presentedToken) {
  * @returns {Promise<{ accessToken: string, refreshToken: string, user: { id: string, role: string } }>}
  */
 async function rotateRefreshTokenUnlocked(presentedToken, tokenHash) {
-  const stored = await prisma.refreshToken.findUnique({
+  const owner = await prisma.refreshToken.findUnique({
     where: { tokenHash },
-    include: { user: { select: { id: true, role: true, banned: true, anonymizedAt: true } } },
+    select: { userId: true },
   });
+  if (!owner) throw AppError.unauthorized('Session invalide');
+  const outcome = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${owner.userId} FOR UPDATE`;
+    const stored = await tx.refreshToken.findUnique({
+      where: { tokenHash },
+      include: {
+        user: {
+          select: { id: true, role: true, sessionVersion: true, banned: true, anonymizedAt: true },
+        },
+      },
+    });
+    if (!stored) throw AppError.unauthorized('Session invalide');
+    if (stored.revokedAt) {
+      // Rotation toute récente : second refresh parti avec le même cookie
+      // (autre onglet) et traité juste après le gagnant — pas un vol.
+      if (Date.now() - stored.revokedAt.getTime() < ROTATION_GRACE_MS) {
+        const successor = await tx.refreshToken.findFirst({
+          where: { familyId: stored.familyId, revokedAt: null, expiresAt: { gt: new Date() } },
+          select: { id: true },
+        });
+        if (successor) throw refreshRaceLost();
+      }
+      // Réutilisation détectée : un token déjà consommé est présenté à nouveau.
+      // Vol probable → révocation de toute la famille (l'attaquant ET la victime
+      // sont déconnectés, la victime se réauthentifie par mot de passe).
+      return { revokeFamilyId: stored.familyId };
+    }
 
-  if (!stored) throw AppError.unauthorized('Session invalide');
+    if (stored.expiresAt < new Date()) {
+      throw AppError.unauthorized('Session expirée');
+    }
 
-  if (stored.revokedAt) {
-    // Rotation toute récente : second refresh parti avec le même cookie
-    // (autre onglet) et traité juste après le gagnant — pas un vol.
-    if (Date.now() - stored.revokedAt.getTime() < ROTATION_GRACE_MS) {
+    if (stored.user.banned) {
+      throw AppError.forbidden('Compte suspendu');
+    }
+
+    if (stored.user.anonymizedAt) {
+      throw AppError.forbidden('Ce compte a été supprimé');
+    }
+
+    // Rotation atomique : seuls les tokens encore actifs peuvent être consommés.
+    // Deux refresh parallèles (multi-instance) → un seul `count === 1` ; le
+    // perdant reçoit 401 sans revokeFamily (la session du gagnant reste valide).
+    const consumed = await tx.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+
+    if (consumed.count === 0) {
       throw refreshRaceLost();
     }
-    // Réutilisation détectée : un token déjà consommé est présenté à nouveau.
-    // Vol probable → révocation de toute la famille (l'attaquant ET la victime
-    // sont déconnectés, la victime se réauthentifie par mot de passe).
-    await revokeFamily(stored.familyId);
+
+    const pair = await persistTokenPair(tx, stored.user, { familyId: stored.familyId });
+    return { accessToken: pair.accessToken, refreshToken: pair.refreshToken, user: stored.user };
+  });
+  if ('revokeFamilyId' in outcome) {
+    await revokeFamily(outcome.revokeFamilyId);
     throw AppError.unauthorized('Session révoquée');
   }
-
-  if (stored.expiresAt < new Date()) {
-    throw AppError.unauthorized('Session expirée');
-  }
-
-  if (stored.user.banned) {
-    await revokeFamily(stored.familyId);
-    throw AppError.forbidden('Compte suspendu');
-  }
-
-  if (stored.user.anonymizedAt) {
-    await revokeFamily(stored.familyId);
-    throw AppError.forbidden('Ce compte a été supprimé');
-  }
-
-  // Rotation atomique : seuls les tokens encore actifs peuvent être consommés.
-  // Deux refresh parallèles (multi-instance) → un seul `count === 1` ; le
-  // perdant reçoit 401 sans revokeFamily (la session du gagnant reste valide).
-  const consumed = await prisma.refreshToken.updateMany({
-    where: { id: stored.id, revokedAt: null },
-    data: { revokedAt: new Date() },
-  });
-
-  if (consumed.count === 0) {
-    throw refreshRaceLost();
-  }
-
-  const pair = await issueTokenPair(stored.user, { familyId: stored.familyId });
-  return { accessToken: pair.accessToken, refreshToken: pair.refreshToken, user: stored.user };
+  return outcome;
 }
 
 /**

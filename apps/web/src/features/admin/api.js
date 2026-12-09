@@ -142,6 +142,14 @@ export function fetchDashboardKpis() {
   return api.get('/admin/dashboard-kpis').then((r) => r.kpis);
 }
 
+export function fetchPlanningAttention(kind, page) {
+  return api.get(`/admin/planning-attention?kind=${encodeURIComponent(kind)}&page=${page}`);
+}
+
+export function replaceCourseInstructor(id, instructorId) {
+  return api.patch(`/courses/${id}`, { instructorId }).then((r) => r.course);
+}
+
 export function fetchMembers() {
   return api.get('/admin/members').then((r) => r.members);
 }
@@ -160,7 +168,7 @@ export function createInstructor(body) {
 
 /**
  * @param {string} id
- * @param {{ firstName: string, lastName: string, phone?: string | null }} body
+ * @param {{ firstName: string, lastName: string, phone?: string | null, address?: string | null }} body
  */
 export function updateMember(id, body) {
   return api.patch(`/admin/members/${id}`, body).then((r) => r.member);
@@ -209,16 +217,17 @@ export function reviewDocument(riderId, body) {
 }
 
 /**
- * Récupère un document cavalier (PDF, JPEG ou PNG) pour relecture.
+ * Récupère la licence d'un cavalier (PDF, JPEG ou PNG) pour relecture — seul
+ * justificatif stocké, le certificat médical étant déclaratif (ADR 010).
  *
  * L'endpoint exige le Bearer JWT, qui ne vit qu'en mémoire : un `<a href>` ne
  * le transmettrait pas et recevrait un 401. D'où le passage par un blob.
  *
- * @param {string} riderId @param {'medical_certificate' | 'license'} docType
+ * @param {string} riderId
  * @returns {Promise<Blob>}
  */
-export function fetchAdminRiderDocument(riderId, docType) {
-  return apiFetchBlob(`/admin/riders/${riderId}/documents/${docType}`);
+export function fetchAdminRiderDocument(riderId) {
+  return apiFetchBlob(`/admin/riders/${riderId}/documents/license`);
 }
 
 export function fetchInstructors() {

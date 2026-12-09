@@ -3,7 +3,7 @@ import * as incidentService from '../services/incidentService.js';
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
 export async function createIncident(req, res) {
-  const incident = await incidentService.createIncident(req.user.id, req.body);
+  const incident = await incidentService.createIncident(req.user, req.body);
   res.status(201).json({ incident });
 }
 

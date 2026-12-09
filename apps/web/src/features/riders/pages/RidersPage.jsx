@@ -25,15 +25,17 @@ import { QueryState } from '@/components/ui/query-state.jsx';
 import { Select } from '@/components/ui/select.jsx';
 import {
   createRider,
+  declareMedicalCertificate,
   deleteRider,
   fetchHorses,
+  fetchLicenseDocument,
   fetchRiderAffinities,
-  fetchRiderDocument,
   fetchRiders,
   updateRider,
-  uploadRiderDocument,
+  uploadLicense,
   upsertRiderAffinity,
 } from '@/features/riders/api.js';
+import { isMinor } from '@/lib/riderAge.js';
 import { useDocumentViewer } from '@/lib/useDocumentViewer.js';
 
 const DOC_VARIANT = {
@@ -53,6 +55,7 @@ export function RidersPage() {
   const qc = useQueryClient();
   const [editingId, setEditingId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [feedback, setFeedback] = useState('');
 
   const {
     data: riders = [],
@@ -84,7 +87,13 @@ export function RidersPage() {
       return createRider(values);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['riders'] });
+      for (const key of ['riders', 'enrollable', 'my-enrollments', 'planning-attention'])
+        qc.invalidateQueries({ queryKey: [key] });
+      setFeedback(
+        editingId
+          ? 'Profil enregistré. Les réservations existantes sont conservées ; le club dispose d’un suivi de leur compatibilité avec le niveau renseigné.'
+          : 'Cavalier ajouté.'
+      );
       form.reset();
       setEditingId(null);
     },
@@ -111,6 +120,12 @@ export function RidersPage() {
         description="Cavaliers de la famille, documents et chevaux préférés."
       />
 
+      {feedback ? (
+        <p role="status" className="text-sm">
+          {feedback}
+        </p>
+      ) : null}
+
       {riders.length === 0 ? (
         <Card>
           <EmptyState title="Aucun cavalier enregistré. Ajoutez votre premier cavalier pour commencer." />
@@ -123,11 +138,12 @@ export function RidersPage() {
               rider={rider}
               horses={horses}
               onEdit={() => {
+                setFeedback('');
                 setEditingId(rider.id);
                 form.reset({
                   firstName: rider.firstName,
                   lastName: rider.lastName,
-                  birthdate: rider.birthdate.slice(0, 10),
+                  birthdate: rider.birthdate?.slice(0, 10) ?? '',
                   level: rider.level,
                   licenseNumber: rider.licenseNumber ?? '',
                 });
@@ -216,10 +232,11 @@ export function RidersPage() {
 /** @param {{ rider: object, horses: object[], onEdit: () => void, onDelete: () => void }} props */
 function RiderCard({ rider, horses, onEdit, onDelete }) {
   const qc = useQueryClient();
-  const [medicalConsent, setMedicalConsent] = useState(false);
+  const [medicalAttestation, setMedicalAttestation] = useState(false);
   const [medicalExpiresAt, setMedicalExpiresAt] = useState('');
   const [licenseExpiresAt, setLicenseExpiresAt] = useState('');
   const { open: openDocViewer, openingKey: openingDoc, error: docError } = useDocumentViewer();
+  const minor = isMinor(rider.birthdate);
 
   const { data: affinities = [] } = useQuery({
     queryKey: ['affinities', rider.id],
@@ -227,9 +244,16 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: ({ docType, file, expiresAt }) =>
-      uploadRiderDocument(rider.id, docType, file, medicalConsent, expiresAt),
+    mutationFn: ({ file }) => uploadLicense(rider.id, file, licenseExpiresAt),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['riders'] }),
+  });
+
+  const declareMutation = useMutation({
+    mutationFn: () => declareMedicalCertificate(rider.id, medicalExpiresAt),
+    onSuccess: () => {
+      setMedicalAttestation(false);
+      qc.invalidateQueries({ queryKey: ['riders'] });
+    },
   });
 
   const affinityMutation = useMutation({
@@ -257,12 +281,21 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <span className="font-sans text-xs text-muted">Certificat :</span>{' '}
+        <span className="font-sans text-xs text-muted">
+          {minor === null
+            ? 'Document de santé :'
+            : minor
+              ? 'Questionnaire de santé :'
+              : 'Certificat médical :'}
+        </span>{' '}
         {docBadge(rider.medicalCertificateStatus)}
         {rider.medicalCertificateExpiresAt ? (
           <span className="font-sans text-xs text-muted">
             (valide jusqu’au{' '}
-            {new Date(rider.medicalCertificateExpiresAt).toLocaleDateString('fr-FR')})
+            {new Date(rider.medicalCertificateExpiresAt).toLocaleDateString('fr-FR', {
+              timeZone: 'UTC',
+            })}
+            )
           </span>
         ) : null}
         {rider.medicalCertificateStatus === 'rejected' &&
@@ -270,20 +303,6 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
           <span className="font-sans text-xs text-danger">
             ({rider.medicalCertificateRejectionReason})
           </span>
-        ) : null}
-        {rider.medicalCertificateStatus !== 'missing' ? (
-          <Button
-            type="button"
-            variant="ghost"
-            loading={openingDoc === 'medical_certificate'}
-            onClick={() =>
-              openDocViewer('medical_certificate', () =>
-                fetchRiderDocument(rider.id, 'medical_certificate')
-              )
-            }
-          >
-            Voir
-          </Button>
         ) : null}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -294,7 +313,8 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
         ) : null}
         {rider.licenseExpiresAt ? (
           <span className="font-sans text-xs text-muted">
-            (valide jusqu’au {new Date(rider.licenseExpiresAt).toLocaleDateString('fr-FR')})
+            (valide jusqu’au{' '}
+            {new Date(rider.licenseExpiresAt).toLocaleDateString('fr-FR', { timeZone: 'UTC' })})
           </span>
         ) : null}
         {rider.licenseStatus === 'rejected' && rider.licenseRejectionReason ? (
@@ -305,7 +325,7 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
             type="button"
             variant="ghost"
             loading={openingDoc === 'license'}
-            onClick={() => openDocViewer('license', () => fetchRiderDocument(rider.id, 'license'))}
+            onClick={() => openDocViewer('license', () => fetchLicenseDocument(rider.id))}
           >
             Voir
           </Button>
@@ -314,22 +334,43 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
       {docError ? <Alert className="mt-2">{docError}</Alert> : null}
 
       <div className="mt-4 space-y-3 border-t border-border pt-4">
-        <p className="font-sans text-sm font-medium text-muted">Documents</p>
-        <label className="flex items-center gap-2 font-sans text-sm text-on-card">
+        {minor === null ? (
+          <Alert>
+            La date de naissance est inconnue. Renseignez-la avant une déclaration de santé.
+          </Alert>
+        ) : null}
+        <p className="font-sans text-sm font-medium text-muted">
+          {minor === null
+            ? 'Document de santé'
+            : minor
+              ? 'Questionnaire de santé'
+              : 'Certificat médical'}
+        </p>
+        <p className="font-sans text-xs text-muted-on-card">
+          {minor === null
+            ? 'Le document requis dépend de la date de naissance.'
+            : minor
+              ? 'Remplissez le questionnaire de santé du mineur. Si une réponse est « oui », un certificat médical est nécessaire.'
+              : 'Certificat médical de non contre-indication à la pratique de l’équitation.'}{' '}
+          Aucun document médical n’est envoyé en ligne : présentez l’original au club, qui valide
+          après vérification.
+        </p>
+        <label className="flex items-start gap-2 font-sans text-sm text-on-card">
           <input
             type="checkbox"
-            checked={medicalConsent}
-            onChange={(e) => setMedicalConsent(e.target.checked)}
+            className="mt-1"
+            checked={medicalAttestation}
+            disabled={minor === null}
+            onChange={(e) => setMedicalAttestation(e.target.checked)}
           />
-          Je consens au stockage du certificat médical (RGPD)
+          {minor === null
+            ? 'Renseignez la date de naissance pour connaître l’attestation requise.'
+            : minor
+              ? 'J’atteste sur l’honneur avoir rempli le questionnaire de santé et répondu « non » à toutes les questions.'
+              : 'J’atteste sur l’honneur disposer d’un certificat médical valide.'}
         </label>
-        {!medicalConsent ? (
-          <p className="font-sans text-xs text-muted-on-card">
-            Cochez le consentement pour téléverser un certificat médical.
-          </p>
-        ) : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Expiration du certificat" htmlFor={`medical-exp-${rider.id}`}>
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Valable jusqu’au" htmlFor={`medical-exp-${rider.id}`}>
             <Input
               id={`medical-exp-${rider.id}`}
               type="date"
@@ -337,6 +378,24 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
               onChange={(e) => setMedicalExpiresAt(e.target.value)}
             />
           </Field>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={minor === null || !medicalAttestation || !medicalExpiresAt}
+            loading={declareMutation.isPending}
+            onClick={() => declareMutation.mutate()}
+          >
+            Déclarer
+          </Button>
+        </div>
+        {declareMutation.isError ? (
+          <Alert>{declareMutation.error?.message ?? 'Déclaration impossible'}</Alert>
+        ) : null}
+      </div>
+
+      <div className="mt-4 space-y-3 border-t border-border pt-4">
+        <p className="font-sans text-sm font-medium text-muted">Licence FFE</p>
+        <div className="flex flex-wrap items-end gap-2">
           <Field label="Expiration de la licence" htmlFor={`license-exp-${rider.id}`}>
             <Input
               id={`license-exp-${rider.id}`}
@@ -345,36 +404,29 @@ function RiderCard({ rider, horses, onEdit, onDelete }) {
               onChange={(e) => setLicenseExpiresAt(e.target.value)}
             />
           </Field>
+          <label
+            className={`inline-flex h-11 items-center rounded-lg border border-border-on-card px-4 font-sans text-sm ${
+              !licenseExpiresAt
+                ? 'cursor-not-allowed opacity-50'
+                : 'cursor-pointer text-muted-on-card hover:bg-border-on-card/40'
+            }`}
+          >
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              className="sr-only"
+              disabled={!licenseExpiresAt}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) uploadMutation.mutate({ file });
+              }}
+            />
+            Téléverser la licence
+          </label>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {['medical_certificate', 'license'].map((docType) => {
-            const blocked = docType === 'medical_certificate' && !medicalConsent;
-            const expiresAt =
-              docType === 'medical_certificate' ? medicalExpiresAt : licenseExpiresAt;
-            return (
-              <label
-                key={docType}
-                className={`inline-flex h-11 items-center rounded-lg border border-border-on-card px-4 font-sans text-sm ${
-                  blocked || !expiresAt
-                    ? 'cursor-not-allowed opacity-50'
-                    : 'cursor-pointer text-muted-on-card hover:bg-border-on-card/40'
-                }`}
-              >
-                <input
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  className="sr-only"
-                  disabled={blocked || !expiresAt}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadMutation.mutate({ docType, file, expiresAt });
-                  }}
-                />
-                Téléverser {docType === 'medical_certificate' ? 'certificat' : 'licence'}
-              </label>
-            );
-          })}
-        </div>
+        {uploadMutation.isError ? (
+          <Alert>{uploadMutation.error?.message ?? 'Téléversement impossible'}</Alert>
+        ) : null}
       </div>
 
       {horses.length > 0 ? (

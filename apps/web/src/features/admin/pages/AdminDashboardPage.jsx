@@ -9,6 +9,7 @@ import { HorseIcon } from '@/components/ui/horse-icon.jsx';
 import { HorsePortrait } from '@/components/ui/horse-portrait.jsx';
 import { QueryState } from '@/components/ui/query-state.jsx';
 import { fetchDashboardKpis, fetchHorses, fetchLoadAlerts } from '@/features/admin/api.js';
+import { PlanningAttentionPanel } from '@/features/admin/components/PlanningAttentionPanel.jsx';
 import { fetchCriticalIncidentCount } from '@/features/engagement/api.js';
 import { useAuthStore } from '@/stores/authStore.js';
 
@@ -71,6 +72,7 @@ export function AdminDashboardPage() {
         </p>
       </div>
 
+      <PlanningAttentionPanel />
       <QueryState isPending={isPending} isError={isError} error={error} onRetry={refetch}>
         <div className="space-y-8">
           <div className="grid grid-cols-12 gap-6">
@@ -102,16 +104,21 @@ export function AdminDashboardPage() {
               <p className="font-display text-5xl text-on-card">
                 {kpis?.horsesInLoadAlert ?? alertHorses.length}
               </p>
-              <p className="font-sans text-xs text-muted-on-card">Seuil hebdomadaire dépassé</p>
+              <p className="font-sans text-xs text-muted-on-card">
+                Seuil atteint cette semaine (Marseille)
+              </p>
             </Card>
             <Card className="col-span-12 flex h-56 flex-col justify-between md:col-span-4">
               <p className="font-sans text-xs font-semibold uppercase tracking-wider text-muted-on-card">
-                CA du mois
+                Encaissements nets du mois
               </p>
               <p className="font-display text-5xl text-primary">
                 {kpis ? formatEuros(kpis.revenueCents) : '—'}
               </p>
               <p className="font-sans text-xs text-muted-on-card">
+                Reçus : {kpis ? formatEuros(kpis.grossRevenueCents) : '—'} · Remboursés :{' '}
+                {kpis ? formatEuros(kpis.refundedCents) : '—'}
+                <br />
                 {kpis?.paidInvoicesCount ?? 0} facture(s) payée(s) —{' '}
                 {kpis?.pendingDocumentsCount ?? 0} doc(s) en attente
               </p>
@@ -217,7 +224,7 @@ export function AdminDashboardPage() {
             {alertHorses.length > 0 ? (
               <section className="rounded-xl bg-warning/15 p-5">
                 <h2 className="font-sans text-sm font-semibold uppercase tracking-wide text-warning">
-                  Charge cavalerie
+                  Charge planifiée cette semaine (Marseille)
                 </h2>
                 <ul className="mt-2 space-y-1 font-sans text-sm text-on-card">
                   {alertHorses.slice(0, 3).map((h) => (

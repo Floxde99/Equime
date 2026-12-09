@@ -1,17 +1,26 @@
 /**
  * Tests d'intégration — modules cœur Phase 3 (cavaliers, espaces, cours, planning).
  */
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../app.js';
+import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { purgeLegacyMedicalFiles } from '../lib/uploads.js';
+import { getPlanningCached, invalidatePlanningCache } from '../services/planningCache.js';
 
 import {
   accessTokenFor,
   authHeader,
   createUser,
+  createBookingContract,
+  createBookingSeason,
+  nextSchoolCourseStart,
   familyIdOf,
   resetAuthTables,
   resetCoreTables,
@@ -56,6 +65,17 @@ afterAll(async () => {
 });
 
 describe('Cavaliers (famille)', () => {
+  it.each([null, false, 0])(
+    'refuse une naissance implicite %j sans persistance',
+    async (birthdate) => {
+      const response = await request(app)
+        .post('/api/v1/riders')
+        .set(authHeader(clientToken))
+        .send({ firstName: 'Test', lastName: 'Naissance', birthdate });
+      expect(response.status).toBe(400);
+      expect(await prisma.rider.count({ where: { familyId } })).toBe(0);
+    }
+  );
   it('CRUD limité à la famille du client', async () => {
     const createRes = await request(app).post('/api/v1/riders').set(authHeader(clientToken)).send({
       firstName: 'Léa',
@@ -90,6 +110,7 @@ describe('Espaces et conflits', () => {
 
     const startAt = new Date(Date.now() + 86400000).toISOString();
     const endAt = new Date(Date.now() + 90000000).toISOString();
+    await createBookingSeason(new Date(startAt));
 
     await request(app)
       .post('/api/v1/courses')
@@ -160,9 +181,11 @@ describe('Cours récurrents et inscriptions', () => {
       },
     });
 
-    const startAt = new Date('2026-09-01T14:00:00.000Z');
-    const endAt = new Date('2026-09-01T15:00:00.000Z');
-    const recurrenceEndDate = new Date('2026-09-22T14:00:00.000Z');
+    const startAt = nextSchoolCourseStart();
+    const endAt = new Date(startAt.getTime() + 3600000);
+    // La borne inclut la troisième occurrence même si son offset Paris change entre-temps.
+    const recurrenceEndDate = new Date(startAt.getTime() + 21 * 86400000 + 2 * 3600000);
+    await createBookingSeason(startAt);
 
     const courseRes = await request(app).post('/api/v1/courses').set(authHeader(adminToken)).send({
       title: 'Galop 2',
@@ -183,6 +206,7 @@ describe('Cours récurrents et inscriptions', () => {
 
     const children = await prisma.course.count({ where: { parentCourseId: parentId } });
     expect(children).toBe(3);
+    const contract = await createBookingContract(rider.id, startAt);
 
     const enrollRes = await request(app)
       .post(`/api/v1/courses/${parentId}/enrollments`)
@@ -192,7 +216,11 @@ describe('Cours récurrents et inscriptions', () => {
     expect(enrollRes.status).toBe(201);
 
     const family = await prisma.family.findUnique({ where: { id: familyId } });
-    expect(family?.sessionQuota).toBe(9);
+    expect(family?.sessionQuota).toBe(10);
+    expect(
+      (await prisma.riderContract.findUniqueOrThrow({ where: { id: contract.id } }))
+        .remainingSessions
+    ).toBe(9);
   });
 });
 
@@ -248,6 +276,8 @@ describe('Planning cache', () => {
     const keysAfterRead = await redis.keys('planning:*');
     expect(keysAfterRead.length).toBeGreaterThan(0);
 
+    await createBookingSeason(new Date('2026-11-05T10:00:00.000Z'));
+
     await request(app)
       .post('/api/v1/courses')
       .set(authHeader(adminToken))
@@ -262,14 +292,49 @@ describe('Planning cache', () => {
       })
       .expect(201);
 
-    const keysAfterMutation = await redis.keys('planning:*');
-    expect(keysAfterMutation).toHaveLength(0);
+    const revision = await redis.get('planning:revision');
+    expect(revision).toMatch(/^[a-f0-9-]{36}$/);
+    expect(keysAfterRead.some((key) => key.startsWith(`planning:${revision}:`))).toBe(false);
 
     const after = await request(app)
       .get('/api/v1/courses/planning')
       .query(query)
       .set(authHeader(adminToken));
     expect(after.body.events.some((e) => e.title === 'Nouveau cours cache')).toBe(true);
+  });
+
+  it('ignore le résultat tardif d’une lecture démarrée avant une mutation', async () => {
+    const query = {
+      from: new Date('2026-11-01T00:00:00Z'),
+      to: new Date('2026-11-08T00:00:00Z'),
+      scope: 'mine',
+      userId: clientId,
+    };
+    let start, release;
+    const started = new Promise((resolve) => {
+      start = resolve;
+    });
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const inFlight = getPlanningCached(query, async () => {
+      start();
+      await gate;
+      return ['ancien résultat'];
+    });
+    try {
+      await Promise.race([started, inFlight]);
+      await invalidatePlanningCache();
+    } finally {
+      release();
+      await inFlight;
+    }
+    expect(await getPlanningCached(query, async () => ['résultat actuel'])).toEqual([
+      'résultat actuel',
+    ]);
+    expect(await getPlanningCached(query, async () => ['recalcul inattendu'])).toEqual([
+      'résultat actuel',
+    ]);
   });
 
   it('isole le cache planning entre deux clients scope=mine (pas de collision avec all)', async () => {
@@ -407,8 +472,8 @@ describe('Annulation de séance (T-4.2)', () => {
         title: 'Séance à annuler',
         instructorId,
         spaceId: space.id,
-        startAt: new Date('2026-12-01T14:00:00.000Z'),
-        endAt: new Date('2026-12-01T15:00:00.000Z'),
+        startAt: new Date(Date.now() + 86400000),
+        endAt: new Date(Date.now() + 90000000),
         capacity: 6,
         status: 'scheduled',
       },
@@ -432,8 +497,52 @@ describe('Annulation de séance (T-4.2)', () => {
   });
 });
 
-describe('Upload documents cavaliers (T-2.3 à T-2.5)', () => {
-  it('accepte un PDF avec consentement médical', async () => {
+describe('Documents cavaliers (T-2.3 à T-2.5)', () => {
+  it('exige une naissance connue avant une déclaration et permet la reprise après correction', async () => {
+    const rider = await prisma.rider.create({
+      data: { familyId, firstName: 'Date', lastName: 'Inconnue', birthdate: null },
+    });
+    const declare = () =>
+      request(app)
+        .put(`/api/v1/riders/${rider.id}/medical-declaration`)
+        .set(authHeader(clientToken))
+        .send({ attestation: true, expiresAt: '2027-12-31' });
+    expect((await declare()).status).toBe(409);
+    const unchanged = await prisma.rider.findUnique({ where: { id: rider.id } });
+    expect(unchanged.medicalDeclaredAt).toBeNull();
+    expect(unchanged.medicalCertificateStatus).toBe('missing');
+
+    const corrected = await request(app)
+      .patch(`/api/v1/riders/${rider.id}`)
+      .set(authHeader(clientToken))
+      .send({ birthdate: '2012-05-10' });
+    expect(corrected.status).toBe(200);
+    expect((await declare()).status).toBe(200);
+  });
+
+  it.each(['2025-02-29', '2026-04-31', null])(
+    'refuse une échéance de santé invalide %j sans persistance',
+    async (expiresAt) => {
+      const rider = await prisma.rider.create({
+        data: {
+          familyId,
+          firstName: 'Date',
+          lastName: 'Invalide',
+          birthdate: new Date('2012-01-01'),
+        },
+      });
+      const res = await request(app)
+        .put(`/api/v1/riders/${rider.id}/medical-declaration`)
+        .set(authHeader(clientToken))
+        .send({ attestation: true, expiresAt });
+      expect(res.status).toBe(400);
+      expect(
+        (await prisma.rider.findUnique({ where: { id: rider.id } })).medicalDeclaredAt
+      ).toBeNull();
+    }
+  );
+
+  it('enregistre la déclaration du certificat médical sans fichier (ADR 010)', async () => {
     const rider = await prisma.rider.create({
       data: {
         familyId,
@@ -444,21 +553,18 @@ describe('Upload documents cavaliers (T-2.3 à T-2.5)', () => {
       },
     });
 
-    const pdfBuffer = Buffer.from('%PDF-1.4 minimal test content');
-
     const res = await request(app)
-      .post(`/api/v1/riders/${rider.id}/documents/medical_certificate`)
+      .put(`/api/v1/riders/${rider.id}/medical-declaration`)
       .set(authHeader(clientToken))
-      .field('medicalConsent', 'true')
-      .field('expiresAt', '2027-12-31')
-      .attach('file', pdfBuffer, { filename: 'certificat.pdf', contentType: 'application/pdf' });
+      .send({ attestation: true, expiresAt: '2027-12-31' });
 
     expect(res.status).toBe(200);
     expect(res.body.rider.medicalCertificateStatus).toBe('pending');
     expect(res.body.rider.medicalCertificateExpiresAt).toBe('2027-12-31T00:00:00.000Z');
+    expect(res.body.rider.medicalDeclaredAt).toEqual(expect.any(String));
   });
 
-  it('refuse un upload sans consentement médical (T-2.5)', async () => {
+  it('refuse une déclaration sans attestation sur l’honneur (T-2.5)', async () => {
     const rider = await prisma.rider.create({
       data: {
         familyId,
@@ -469,15 +575,45 @@ describe('Upload documents cavaliers (T-2.3 à T-2.5)', () => {
       },
     });
 
-    const pdfBuffer = Buffer.from('%PDF-1.4 test');
+    const res = await request(app)
+      .put(`/api/v1/riders/${rider.id}/medical-declaration`)
+      .set(authHeader(clientToken))
+      .send({ attestation: false, expiresAt: '2027-12-31' });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('refuse tout téléversement de certificat médical (aucune donnée de santé stockée)', async () => {
+    const rider = await prisma.rider.create({
+      data: {
+        familyId,
+        firstName: 'Lou',
+        lastName: 'Test',
+        birthdate: new Date('2012-01-01'),
+        level: 'initiation',
+      },
+    });
 
     const res = await request(app)
       .post(`/api/v1/riders/${rider.id}/documents/medical_certificate`)
       .set(authHeader(clientToken))
       .field('expiresAt', '2027-12-31')
-      .attach('file', pdfBuffer, { filename: 'certificat.pdf', contentType: 'application/pdf' });
+      .attach('file', Buffer.from('%PDF-1.4 test'), {
+        filename: 'certificat.pdf',
+        contentType: 'application/pdf',
+      });
 
     expect(res.status).toBe(400);
+  });
+
+  it('supprime les certificats médicaux stockés avant la minimisation', async () => {
+    const dir = path.join(env.UPLOAD_DIR, 'riders', 'medical_certificate');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'ancien.pdf'), '%PDF-1.4');
+
+    await expect(purgeLegacyMedicalFiles()).resolves.toBe(true);
+    await expect(stat(dir)).rejects.toThrow();
+    await expect(purgeLegacyMedicalFiles()).resolves.toBe(false);
   });
 
   it('refuse un fichier au MIME invalide (T-2.4)', async () => {
@@ -507,7 +643,8 @@ async function createScheduledCourse() {
   const space = await prisma.space.create({
     data: { name: `Manège ${crypto.randomUUID().slice(0, 8)}`, type: 'indoor', capacity: 12 },
   });
-  const startAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const startAt = nextSchoolCourseStart();
+  await createBookingSeason(startAt);
   const endAt = new Date(startAt.getTime() + 60 * 60 * 1000);
   return prisma.course.create({
     data: {

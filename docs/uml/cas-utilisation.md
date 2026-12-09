@@ -24,7 +24,8 @@ flowchart LR
 
     subgraph Famille
         F1(["Gérer les cavaliers (CRUD)"])
-        F2(["Téléverser certificat médical / licence"])
+        F2(["Déclarer une attestation de santé"])
+        F4(["Téléverser un justificatif de licence"])
         F3(["Déclarer les affinités chevaux"])
     end
     subgraph Activités
@@ -46,7 +47,7 @@ flowchart LR
     C --> A1 & A2 & A3 & A4 & A5
     C --> B1 & B2 & B3 & B4
     C --> M1
-    F2 -.->|include| F2b(["Donner le consentement médical explicite"])
+    C --> F4
     A1 -.->|include| A1b(["Vérifier quota d'abonnement"])
 ```
 

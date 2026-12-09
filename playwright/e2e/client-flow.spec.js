@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { URL } from 'node:url';
 
+import { expect, test } from './fixtures.js';
 import { clickSidebarLink, loginAs, selectOptionByLabel } from './helpers.js';
 
 test('un client peut ajouter un cavalier, réserver un cours et consulter le planning', async ({
@@ -34,7 +35,13 @@ test('un client peut ajouter un cavalier, réserver un cours et consulter le pla
     .first();
   await expect(bookingCard).toBeVisible();
   const courseTitle = (await bookingCard.locator('p').first().textContent())?.trim();
+  const created = page.waitForResponse(
+    (response) =>
+      /\/api\/v1\/courses\/[^/]+\/enrollments$/.test(new URL(response.url()).pathname) &&
+      response.request().method() === 'POST'
+  );
   await bookingCard.getByRole('button', { name: 'Réserver' }).click();
+  expect((await created).status()).toBe(201);
 
   await expect(page.getByRole('heading', { name: 'Planning' })).toBeVisible();
   if (courseTitle) {

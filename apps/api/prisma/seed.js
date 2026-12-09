@@ -5,51 +5,66 @@
  * Comptes (mot de passe commun : Equime!2026) :
  *   admin@equime.local  (admin)  · coach@equime.local (moniteur)
  *   lina@equime.local   (client) · alex@equime.local  (client)
- * 15 chevaux, 3 espaces, 3 séries de cours hebdomadaires sur 8 semaines,
+ * 15 chevaux, 4 espaces, saison 2026–2027 zone B, jusqu'à 8 occurrences de cours hors vacances,
  * factures variées, événements, incident, mission bénévolat, conversation.
  *
- * Usage : npm run seed -w apps/api   (réinitialise les données à chaque exécution)
+ * Usage : base locale dédiée + confirmation explicite (voir docs/contrats/jeux-demo.md).
  */
 import 'dotenv/config';
 
+import { NOTIFICATION_TYPE_VALUES } from '@equime/shared';
 import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient } from '../generated/prisma/client.js';
+import { captureInvoiceIdentity } from '../src/lib/invoiceIdentity.js';
+import { nextInvoiceNumber } from '../src/services/invoiceNumber.js';
 
-import { addMinutes, addWeeks, hashPassword, nextWeekday, resetDatabase } from './seed-helpers.js';
+import { seedDemoEvents } from './seed-events.js';
+import { addMinutes, addWeeks, hashPassword, resetDatabase } from './seed-helpers.js';
+import { assertDemoSeedEnvironment } from './seed-safety.js';
+import {
+  demoReferenceInstant,
+  demoSeasonConfig,
+  createDemoContracts,
+  createDemoEnrollment,
+  createDemoSeason,
+  demoTeachingStarts,
+} from './seed-school.js';
 
+assertDemoSeedEnvironment();
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
 const PASSWORD = 'Equime!2026';
 
 async function main() {
+  const referenceInstant = demoReferenceInstant();
+  const seasonConfig = demoSeasonConfig(referenceInstant);
   await resetDatabase(prisma);
   const passwordHash = await hashPassword(PASSWORD);
 
   // --- Abonnements & réductions ---
-  const [planDecouverte, planClassique] = await Promise.all(
+  const plans = await Promise.all(
     [
       {
         name: 'Découverte',
-        priceCents: 4900,
         sessionsPerWeek: 1,
         description: '1 séance par semaine',
       },
       {
         name: 'Classique',
-        priceCents: 8900,
         sessionsPerWeek: 2,
         description: '2 séances par semaine',
       },
       {
         name: 'Intensif',
-        priceCents: 12900,
         sessionsPerWeek: 3,
         description: '3 séances par semaine',
       },
     ].map((data) => prisma.subscriptionPlan.create({ data }))
   );
+  const [planDecouverte, planClassique] = plans;
+  const season = await createDemoSeason(prisma, plans, seasonConfig);
 
   await prisma.discountRule.createMany({
     data: [
@@ -90,22 +105,24 @@ async function main() {
   const lina = await prisma.user.create({
     data: {
       email: 'lina@equime.local',
+      address: 'Adresse de démonstration Lina',
       passwordHash,
       firstName: 'Lina',
       lastName: 'Moreau',
       role: 'client',
-      family: { create: { subscriptionPlanId: planClassique.id, sessionQuota: 8 } },
+      family: { create: {} },
     },
     include: { family: true },
   });
   const alex = await prisma.user.create({
     data: {
       email: 'alex@equime.local',
+      address: 'Adresse de démonstration Alex',
       passwordHash,
       firstName: 'Alex',
       lastName: 'Fontaine',
       role: 'client',
-      family: { create: { subscriptionPlanId: planDecouverte.id, sessionQuota: 4 } },
+      family: { create: {} },
     },
     include: { family: true },
   });
@@ -122,7 +139,7 @@ async function main() {
       level: 'galop_3',
       medicalCertificateStatus: 'approved',
       licenseStatus: 'approved',
-      medicalConsentAt: new Date(),
+      medicalDeclaredAt: new Date(referenceInstant),
     },
   });
   const lucas = await prisma.rider.create({
@@ -144,9 +161,11 @@ async function main() {
       level: 'galop_5',
       medicalCertificateStatus: 'approved',
       licenseStatus: 'pending',
-      medicalConsentAt: new Date(),
+      medicalDeclaredAt: new Date(referenceInstant),
     },
   });
+  await createDemoContracts(prisma, season, linaFamily.id, [emma, lucas], planClassique, 10);
+  await createDemoContracts(prisma, season, alexFamily.id, [chloe], planDecouverte, 3);
 
   // --- Espaces ---
   const [manege, carriere, paddock] = await Promise.all(
@@ -179,7 +198,7 @@ async function main() {
     ['Vénus', 'Lusitanien', 2012, 'fit', 'galop_3', 'galop_6', 5],
   ];
   const horses = [];
-  for (const [name, breed, birthYear, status, minLevel, maxLevel, weeklyLoadHours] of horsesData) {
+  for (const [name, breed, birthYear, status, minLevel, maxLevel] of horsesData) {
     horses.push(
       await prisma.horse.create({
         data: /** @type {any} */ ({
@@ -189,7 +208,7 @@ async function main() {
           status,
           minLevel,
           maxLevel,
-          weeklyLoadHours,
+          weeklyLoadHours: 0,
         }),
       })
     );
@@ -220,26 +239,26 @@ async function main() {
         authorId: admin.id,
         type: 'veterinarian',
         notes: 'Tendinite antérieur droit — repos 6 semaines',
-        occurredAt: addWeeks(new Date(), -2),
+        occurredAt: addWeeks(new Date(referenceInstant), -2),
       },
       {
         horseId: byName('Perle').id,
         authorId: admin.id,
         type: 'farrier',
         notes: 'Ferrure complète',
-        occurredAt: addWeeks(new Date(), -1),
+        occurredAt: addWeeks(new Date(referenceInstant), -1),
       },
       {
         horseId: byName('Ouragan').id,
         authorId: coach.id,
         type: 'observation',
         notes: 'Légère raideur au trot, à surveiller',
-        occurredAt: new Date(),
+        occurredAt: new Date(referenceInstant),
       },
     ],
   });
 
-  // --- Cours : 3 séries hebdomadaires sur 8 semaines ---
+  // --- Cours : jusqu'à 8 occurrences par série, dans le calendrier publié ---
   // La série est portée par la 1re séance (parent) ; les 7 suivantes pointent parentCourseId.
   /** @type {Array<{title: string, weekday: number, hour: number, durationMin: number, spaceId: string, minLevel: string, maxLevel: string, capacity: number}>} */
   const seriesDefs = [
@@ -277,8 +296,12 @@ async function main() {
   /** @type {Record<string, import('../generated/prisma/client.js').Course[]>} */
   const seriesSessions = {};
   for (const def of seriesDefs) {
-    const firstStart = nextWeekday(def.weekday, def.hour);
-    const recurrenceEndDate = addWeeks(firstStart, 8);
+    const starts = demoTeachingStarts(season, def.weekday, def.hour)
+      .filter((start) => start > new Date(referenceInstant))
+      .slice(0, 8);
+    if (!starts.length) continue;
+    const firstStart = starts[0];
+    const recurrenceEndDate = starts.at(-1);
     const parent = await prisma.course.create({
       data: /** @type {any} */ ({
         title: def.title,
@@ -295,8 +318,7 @@ async function main() {
       }),
     });
     const sessions = [parent];
-    for (let week = 1; week < 8; week += 1) {
-      const startAt = addWeeks(firstStart, week);
+    for (const startAt of starts.slice(1)) {
       sessions.push(
         await prisma.course.create({
           data: /** @type {any} */ ({
@@ -317,74 +339,53 @@ async function main() {
     seriesSessions[def.title] = sessions;
   }
 
-  // --- Inscriptions : cavaliers sur leurs séries respectives ---
-  for (const session of seriesSessions['Baby poney']) {
-    await prisma.courseEnrollment.create({ data: { courseId: session.id, riderId: lucas.id } });
+  // --- Inscriptions débitées : les dossiers incomplets restent non inscrits ---
+  for (const session of seriesSessions['Baby poney'] ?? []) {
+    await createDemoEnrollment(prisma, season, session, lucas);
   }
-  for (const session of seriesSessions['Cours Galop 2-4']) {
-    await prisma.courseEnrollment.create({ data: { courseId: session.id, riderId: emma.id } });
+  for (const session of (seriesSessions['Cours Galop 2-4'] ?? []).slice(0, 7)) {
+    await createDemoEnrollment(prisma, season, session, emma);
   }
-  for (const session of seriesSessions['Perfectionnement Galop 5+']) {
-    await prisma.courseEnrollment.create({ data: { courseId: session.id, riderId: chloe.id } });
+  for (const session of seriesSessions['Perfectionnement Galop 5+'] ?? []) {
+    await createDemoEnrollment(prisma, season, session, chloe);
   }
   // Un cheval déjà attribué sur la prochaine séance d'Emma (exemple d'attribution)
-  const nextEmmaSession = seriesSessions['Cours Galop 2-4'][0];
-  await prisma.courseEnrollment.update({
-    where: { courseId_riderId: { courseId: nextEmmaSession.id, riderId: emma.id } },
-    data: { horseId: byName('Indigo').id, horseAssignedAt: new Date() },
-  });
+  const nextEmmaSession = seriesSessions['Cours Galop 2-4']?.[0];
+  if (nextEmmaSession)
+    await prisma.courseEnrollment.update({
+      where: { courseId_riderId: { courseId: nextEmmaSession.id, riderId: emma.id } },
+      data: { horseId: byName('Indigo').id, horseAssignedAt: new Date(referenceInstant) },
+    });
+  if (nextEmmaSession)
+    await prisma.horse.update({ where: { id: byName('Indigo').id }, data: { weeklyLoadHours: 1 } });
 
-  // --- Événements ---
-  const stage = await prisma.event.create({
-    data: {
-      title: 'Stage vacances — progression Galop',
-      description:
-        'Stage de 3 jours pendant les vacances scolaires, tous niveaux à partir du Galop 1.',
-      type: 'stage',
-      startAt: addWeeks(new Date(), 3),
-      endAt: addWeeks(addMinutes(new Date(), 3 * 24 * 60), 3),
-      capacity: 12,
-      priceCents: 15000,
-      location: 'Centre équestre Equime',
-    },
-  });
-  await prisma.event.create({
-    data: {
-      title: 'Concours interne de dressage',
-      description: 'Compétition amicale ouverte à tous les cavaliers du club.',
-      type: 'competition_internal',
-      startAt: addWeeks(new Date(), 5),
-      endAt: addWeeks(addMinutes(new Date(), 8 * 60), 5),
-      capacity: 30,
-      priceCents: 800,
-      location: 'Carrière de dressage',
-    },
-  });
-  await prisma.eventRegistration.create({
-    data: { eventId: stage.id, riderId: emma.id, status: 'confirmed' },
+  // --- Événements explicitement organisés ---
+  await seedDemoEvents(prisma, {
+    season,
+    reference: referenceInstant,
+    instructorId: coach.id,
+    spaceId: manege.id,
+    competitionSpaceId: carriere.id,
   });
 
   // --- Factures variées ---
   const invoiceDefs = /** @type {const} */ ([
     {
       family: linaFamily,
-      number: 'FAC-2026-0001',
       status: 'paid',
-      label: 'Abonnement Classique — juin',
+      label: 'Séance individuelle de démonstration',
       total: 8010,
-      paidAt: addWeeks(new Date(), -3),
+      paidAt: addWeeks(new Date(referenceInstant), -3),
     },
     {
       family: linaFamily,
-      number: 'FAC-2026-0002',
       status: 'sent',
-      label: 'Abonnement Classique — juillet',
+      label: 'Cours particulier de démonstration',
       total: 8010,
       paidAt: null,
     },
     {
       family: linaFamily,
-      number: 'FAC-2026-0003',
       status: 'draft',
       label: 'Stage vacances — Emma',
       total: 15000,
@@ -392,15 +393,13 @@ async function main() {
     },
     {
       family: alexFamily,
-      number: 'FAC-2026-0004',
       status: 'overdue',
-      label: 'Abonnement Découverte — juin',
+      label: 'Séance individuelle de démonstration',
       total: 4900,
       paidAt: null,
     },
     {
       family: alexFamily,
-      number: 'FAC-2026-0005',
       status: 'cancelled',
       label: 'Concours interne — annulation',
       total: 800,
@@ -408,20 +407,33 @@ async function main() {
     },
   ]);
   for (const def of invoiceDefs) {
-    await prisma.invoice.create({
-      data: {
-        familyId: def.family.id,
-        number: def.number,
-        status: def.status,
-        issuedAt: def.status === 'draft' ? null : addWeeks(new Date(), -4),
-        dueAt: def.status === 'draft' ? null : addWeeks(new Date(), -1),
-        totalCents: def.total,
-        paidAt: def.paidAt,
-        items: {
-          create: [{ label: def.label, quantity: 1, unitCents: def.total, totalCents: def.total }],
+    await prisma.$transaction(async (tx) =>
+      tx.invoice.create({
+        data: {
+          familyId: def.family.id,
+          number: await nextInvoiceNumber(tx),
+          status: def.status,
+          issuedAt: def.status === 'draft' ? null : addWeeks(new Date(referenceInstant), -4),
+          ...(def.status === 'draft'
+            ? {}
+            : {
+                billingIdentity: await captureInvoiceIdentity(
+                  tx,
+                  def.family.id,
+                  addWeeks(new Date(referenceInstant), -4)
+                ),
+              }),
+          dueAt: def.status === 'draft' ? null : addWeeks(new Date(referenceInstant), -1),
+          totalCents: def.total,
+          paidAt: def.paidAt,
+          items: {
+            create: [
+              { label: def.label, quantity: 1, unitCents: def.total, totalCents: def.total },
+            ],
+          },
         },
-      },
-    });
+      })
+    );
   }
 
   // --- Incident, bénévolat, messagerie ---
@@ -433,7 +445,7 @@ async function main() {
       severity: 'low',
       description:
         'Ouragan a trébuché à l’abord d’une cavalette, sans chute. Cavalier et cheval OK.',
-      occurredAt: addWeeks(new Date(), -1),
+      occurredAt: addWeeks(new Date(referenceInstant), -1),
     },
   });
 
@@ -441,7 +453,7 @@ async function main() {
     data: {
       title: 'Préparation du concours interne',
       description: 'Montage des lices, décoration de la carrière, buvette.',
-      startAt: addWeeks(new Date(), 5),
+      startAt: addWeeks(new Date(referenceInstant), 5),
       slots: 6,
     },
   });
@@ -468,16 +480,7 @@ async function main() {
 
   // --- Préférences de notification (défauts explicites pour les 4 comptes) ---
   const users = [admin, coach, lina, alex];
-  const types = /** @type {const} */ ([
-    'subscription_confirmed',
-    'invoice_created',
-    'payment_confirmed',
-    'invoice_reminder',
-    'registration_confirmed',
-    'course_enrolled',
-    'course_cancelled',
-    'rider_absence',
-  ]);
+  const types = NOTIFICATION_TYPE_VALUES;
   await prisma.notificationPreference.createMany({
     data: users.flatMap((user) => types.map((type) => ({ userId: user.id, type }))),
   });

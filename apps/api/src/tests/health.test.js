@@ -2,9 +2,16 @@ import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createApp } from '../app.js';
+import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
 
 describe('GET /health', () => {
+  it('la readiness valide les connexions PostgreSQL et Redis isolées', async () => {
+    const res = await request(createApp()).get('/health/ready');
+    expect(res.status).toBe(200);
+    expect(res.body.postgres).toBe('up');
+    expect(res.body.redis).toBe('up');
+  });
   it('répond 200 avec le statut du service', async () => {
     const res = await request(createApp()).get('/health');
 
@@ -31,6 +38,7 @@ describe('GET /health', () => {
   });
 });
 
-afterAll(() => {
+afterAll(async () => {
   redis.disconnect();
+  await prisma.$disconnect();
 });

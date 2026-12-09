@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 
 test('un visiteur peut créer un compte client puis se déconnecter', async ({ page }) => {
   const nonce = Date.now();

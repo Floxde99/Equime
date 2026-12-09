@@ -7,7 +7,7 @@ import {
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 
 import { Alert } from '@/components/ui/alert.jsx';
 import { Badge } from '@/components/ui/badge.jsx';
@@ -18,19 +18,26 @@ import { Field } from '@/components/ui/field.jsx';
 import { Input } from '@/components/ui/input.jsx';
 import { PageHeader } from '@/components/ui/page-header.jsx';
 import { QueryState } from '@/components/ui/query-state.jsx';
+import { Select } from '@/components/ui/select.jsx';
+import { fetchMembers } from '@/features/admin/api.js';
 import {
   createDiscountRule,
   createInvoice,
   createSubscriptionPlan,
+  downloadInvoicesCsv,
   fetchAdminInvoice,
   fetchAdminInvoices,
   fetchDiscountRules,
   fetchSubscriptionPlans,
-  generateSubscriptionInvoices,
   remindInvoice,
   sendInvoice,
 } from '@/features/billing/api.js';
+import { AdminSeasonPanel } from '@/features/billing/components/AdminSeasonPanel.jsx';
+import { CheckoutAttemptPanel } from '@/features/billing/components/CheckoutAttemptPanel.jsx';
+import { CheckoutRecoveryHistory } from '@/features/billing/components/CheckoutRecoveryHistory.jsx';
+import { FinancialMovementExportCard } from '@/features/billing/components/FinancialMovementExportCard.jsx';
 import { InvoiceDetailDialog } from '@/features/billing/components/InvoiceDetailDialog.jsx';
+import { InvoiceHistory } from '@/features/billing/components/InvoiceHistory.jsx';
 import { blankToUndefined } from '@/lib/formValues.js';
 
 const currency = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -44,7 +51,6 @@ const STATUS_VARIANT = {
 
 const PLAN_DEFAULTS = {
   name: '',
-  priceCents: 4900,
   sessionsPerWeek: 1,
 };
 
@@ -54,7 +60,11 @@ const RULE_DEFAULTS = {
   minRiders: 2,
 };
 
-const INVOICE_DEFAULTS = { familyId: '', dueAt: '' };
+const INVOICE_DEFAULTS = {
+  familyId: '',
+  dueAt: '',
+  items: [{ label: '', quantity: 1, unitCents: 0 }],
+};
 
 export function AdminBillingPage() {
   const qc = useQueryClient();
@@ -71,6 +81,16 @@ export function AdminBillingPage() {
     resolver: zodResolver(createInvoiceSchema),
     defaultValues: INVOICE_DEFAULTS,
   });
+  const invoiceItems = useFieldArray({ control: invoiceForm.control, name: 'items' });
+  const itemsValues = useWatch({ control: invoiceForm.control, name: 'items' }) ?? [];
+  const invoiceTotal = itemsValues.reduce(
+    (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitCents) || 0),
+    0
+  );
+  const membersQuery = useQuery({ queryKey: ['members'], queryFn: fetchMembers });
+  const families = (membersQuery.data ?? []).filter(
+    (member) => member.role === 'client' && member.family?.id
+  );
 
   const { data: plans = [] } = useQuery({
     queryKey: ['subscription-plans'],
@@ -107,6 +127,7 @@ export function AdminBillingPage() {
     qc.invalidateQueries({ queryKey: ['discount-rules'] });
     qc.invalidateQueries({ queryKey: ['admin-invoices'] });
     qc.invalidateQueries({ queryKey: ['admin-invoice'] });
+    qc.invalidateQueries({ queryKey: ['admin-invoice-history'] });
   };
 
   const planMutation = useMutation({
@@ -132,18 +153,20 @@ export function AdminBillingPage() {
   });
   const sendMutation = useMutation({ mutationFn: sendInvoice, onSuccess: refreshBilling });
   const remindMutation = useMutation({ mutationFn: remindInvoice, onSuccess: refreshBilling });
-  const batchMutation = useMutation({
-    mutationFn: generateSubscriptionInvoices,
-    onSuccess: refreshBilling,
-  });
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Administration"
-        title="Facturation & abonnements"
+        title="Facturation & engagements"
         description="Gérez les formules, les réductions et le suivi des factures."
       />
+
+      <AdminSeasonPanel />
+
+      <CheckoutAttemptPanel />
+
+      <CheckoutRecoveryHistory />
 
       <div className="grid gap-6 xl:grid-cols-3">
         <Card title="Nouvelle formule">
@@ -160,18 +183,9 @@ export function AdminBillingPage() {
                 {...planForm.register('name')}
               />
             </Field>
-            <Field
-              label="Prix (centimes)"
-              htmlFor="plan-price"
-              error={planForm.formState.errors.priceCents?.message}
-            >
-              <Input
-                id="plan-price"
-                type="number"
-                invalid={!!planForm.formState.errors.priceCents}
-                {...planForm.register('priceCents')}
-              />
-            </Field>
+            <p className="font-sans text-sm text-muted-on-card">
+              Le tarif et les droits sont définis par saison, dans le calendrier ci-dessus.
+            </p>
             <Field
               label="Séances / semaine"
               htmlFor="plan-sessions"
@@ -238,25 +252,108 @@ export function AdminBillingPage() {
           </form>
         </Card>
 
-        <Card title="Générer une facture">
+        <Card title="Facture ponctuelle">
           <form
             className="space-y-3"
             noValidate
             onSubmit={invoiceForm.handleSubmit((values) => invoiceMutation.mutate(values))}
           >
             {invoiceMutation.isError ? <Alert>{invoiceMutation.error.message}</Alert> : null}
-            <Field
-              label="Family ID"
-              htmlFor="invoice-family-id"
-              hint="ID de la famille cible."
-              error={invoiceForm.formState.errors.familyId?.message}
+            {invoiceMutation.isSuccess ? (
+              <Alert variant="success">
+                Brouillon créé. Vérifiez ses lignes puis envoyez-le à la famille.
+              </Alert>
+            ) : null}
+            <p className="font-sans text-sm text-muted-on-card">
+              Pour un forfait de cours, utilisez « Engagements » dans la fiche famille. Une facture
+              ponctuelle n’accorde aucune séance.
+            </p>
+            <QueryState
+              isPending={membersQuery.isPending}
+              isError={membersQuery.isError}
+              error={membersQuery.error}
+              onRetry={membersQuery.refetch}
             >
-              <Input
-                id="invoice-family-id"
-                invalid={!!invoiceForm.formState.errors.familyId}
-                {...invoiceForm.register('familyId')}
-              />
-            </Field>
+              <Field
+                label="Famille"
+                htmlFor="invoice-family-id"
+                error={invoiceForm.formState.errors.familyId?.message}
+              >
+                <Select
+                  id="invoice-family-id"
+                  aria-invalid={!!invoiceForm.formState.errors.familyId}
+                  {...invoiceForm.register('familyId')}
+                  options={[
+                    { value: '', label: 'Choisir une famille' },
+                    ...families.map((member) => ({
+                      value: member.family.id,
+                      label: member.firstName + ' ' + member.lastName + ' · ' + member.email,
+                    })),
+                  ]}
+                />
+              </Field>
+            </QueryState>
+            {invoiceItems.fields.map((item, index) => (
+              <fieldset
+                key={item.id}
+                className="space-y-2 rounded-lg border border-border-on-card p-3"
+              >
+                <legend className="font-sans text-sm">Prestation {index + 1}</legend>
+                <Field
+                  label="Libellé"
+                  htmlFor={'invoice-label-' + index}
+                  error={invoiceForm.formState.errors.items?.[index]?.label?.message}
+                >
+                  <Input
+                    id={'invoice-label-' + index}
+                    {...invoiceForm.register('items.' + index + '.label')}
+                  />
+                </Field>
+                <Field
+                  label="Quantité"
+                  htmlFor={'invoice-quantity-' + index}
+                  error={invoiceForm.formState.errors.items?.[index]?.quantity?.message}
+                >
+                  <Input
+                    id={'invoice-quantity-' + index}
+                    type="number"
+                    min="1"
+                    {...invoiceForm.register('items.' + index + '.quantity')}
+                  />
+                </Field>
+                <Field
+                  label="Prix unitaire TTC (centimes)"
+                  htmlFor={'invoice-unit-' + index}
+                  error={invoiceForm.formState.errors.items?.[index]?.unitCents?.message}
+                >
+                  <Input
+                    id={'invoice-unit-' + index}
+                    type="number"
+                    min="0"
+                    {...invoiceForm.register('items.' + index + '.unitCents')}
+                  />
+                </Field>
+                {invoiceItems.fields.length > 1 ? (
+                  <Button type="button" variant="ghost" onClick={() => invoiceItems.remove(index)}>
+                    Retirer la prestation {index + 1}
+                  </Button>
+                ) : null}
+              </fieldset>
+            ))}
+            {invoiceForm.formState.errors.items?.message ? (
+              <Alert>{invoiceForm.formState.errors.items.message}</Alert>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={invoiceItems.fields.length >= 100}
+              onClick={() => invoiceItems.append({ label: '', quantity: 1, unitCents: 0 })}
+            >
+              Ajouter une prestation
+            </Button>
+            <p className="font-sans text-sm font-semibold">
+              Total TTC : {currency.format(invoiceTotal / 100)}
+            </p>
             <Field
               label="Échéance"
               htmlFor="invoice-due-at"
@@ -283,8 +380,7 @@ export function AdminBillingPage() {
               <li key={plan.id} className="rounded-xl border border-border-on-card bg-paper p-3">
                 <p className="font-sans text-sm font-semibold text-text">{plan.name}</p>
                 <p className="font-sans text-sm text-muted">
-                  {currency.format(plan.priceCents / 100)} · {plan.sessionsPerWeek}{' '}
-                  séance(s)/semaine
+                  {plan.sessionsPerWeek} séance(s)/semaine
                 </p>
               </li>
             ))}
@@ -305,32 +401,12 @@ export function AdminBillingPage() {
         </Card>
       </div>
 
+      <InvoiceExportCard />
+
+      <FinancialMovementExportCard />
+
       <Card title="Factures">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="font-sans text-sm text-muted">
-            Brouillon pour chaque famille abonnée sans facture sur le mois en cours.
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            loading={batchMutation.isPending}
-            onClick={() => batchMutation.mutate()}
-          >
-            Générer les factures d&apos;abonnement du mois
-          </Button>
-        </div>
-        {batchMutation.isError ? (
-          <Alert className="mb-4">{batchMutation.error.message}</Alert>
-        ) : null}
-        {batchMutation.isSuccess ? (
-          <Alert variant="success" className="mb-4">
-            {batchMutation.data.createdCount} facture(s) générée(s)
-            {batchMutation.data.skippedCount > 0
-              ? ` · ${batchMutation.data.skippedCount} déjà facturée(s) ce mois`
-              : ''}
-            .
-          </Alert>
-        ) : null}
+        {sendMutation.isError ? <Alert>{sendMutation.error.message}</Alert> : null}
         <QueryState
           isPending={invoicesPending}
           isError={invoicesError}
@@ -411,8 +487,63 @@ export function AdminBillingPage() {
         error={detailQueryError}
         onRetry={refetchDetail}
         showFamily
+        history={
+          openInvoice ? <InvoiceHistory key={openInvoice.id} invoiceId={openInvoice.id} /> : null
+        }
         pdfPath={openInvoice ? `/admin/invoices/${openInvoice.id}/pdf` : null}
       />
     </div>
+  );
+}
+
+/** @param {Date} date */
+function isoDay(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Export comptable CSV (HT, TVA, TTC) des factures émises : à transmettre au
+ * comptable du club ou à sa plateforme de facturation électronique (ADR 010).
+ */
+function InvoiceExportCard() {
+  const today = new Date();
+  const [from, setFrom] = useState(
+    isoDay(new Date(Date.UTC(today.getFullYear(), today.getMonth(), 1)))
+  );
+  const [to, setTo] = useState(isoDay(today));
+  const exportMutation = useMutation({ mutationFn: () => downloadInvoicesCsv(from, to) });
+
+  return (
+    <Card title="Export comptable">
+      <p className="mb-4 font-sans text-sm text-muted">
+        Factures émises sur la période, au format CSV (HT, TVA, TTC, paiement), pour le comptable ou
+        la plateforme de facturation électronique du club.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Du" htmlFor="export-from">
+          <Input
+            id="export-from"
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+        </Field>
+        <Field label="Au" htmlFor="export-to">
+          <Input id="export-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={!from || !to}
+          loading={exportMutation.isPending}
+          onClick={() => exportMutation.mutate()}
+        >
+          Télécharger le CSV
+        </Button>
+      </div>
+      {exportMutation.isError ? (
+        <Alert className="mt-4">{exportMutation.error?.message ?? 'Export impossible'}</Alert>
+      ) : null}
+    </Card>
   );
 }

@@ -45,7 +45,7 @@ export function RegisterPage() {
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-6 space-y-4">
         {serverError && <Alert>{serverError}</Alert>}
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 min-[400px]:grid-cols-2">
           <Field label="Prénom" htmlFor="firstName" error={errors.firstName?.message}>
             <Input
               id="firstName"

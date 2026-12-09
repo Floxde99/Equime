@@ -1,6 +1,6 @@
 import { forgotPasswordSchema } from '@equime/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link } from 'react-router';
 
@@ -15,6 +15,11 @@ import { Input } from '@/components/ui/input.jsx';
 export function ForgotPasswordPage() {
   const [sent, setSent] = useState(false);
   const [serverError, setServerError] = useState(null);
+  const confirmationRef = useRef(null);
+
+  useEffect(() => {
+    if (sent && document.activeElement === document.body) confirmationRef.current?.focus();
+  }, [sent]);
 
   const {
     register: field,
@@ -41,7 +46,7 @@ export function ForgotPasswordPage() {
       </p>
 
       {sent ? (
-        <Alert variant="success" className="mt-6">
+        <Alert ref={confirmationRef} variant="success" className="mt-6" tabIndex={-1}>
           Si un compte existe avec cette adresse, un email de réinitialisation a été envoyé.
         </Alert>
       ) : (

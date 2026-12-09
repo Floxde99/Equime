@@ -1,0 +1,24 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "preview", "-w", "apps/web", "--", "--port", "4173", "--strictPort"],
+      "port": 4173
+    },
+    {
+      "name": "api-demo",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "start", "-w", "apps/api"],
+      "port": 3000,
+      "env": {
+        "LEGAL_DEMO_INSTANCE": "true",
+        "HOST_NAME": "OVH SAS",
+        "HOST_ADDRESS": "2 rue Kellermann, 59100 Roubaix, France",
+        "HOST_PHONE": "1007",
+        "SOFTWARE_PROVIDER": "Equime — logiciel de gestion de centre équestre"
+      }
+    }
+  ]
+}

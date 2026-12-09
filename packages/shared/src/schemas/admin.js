@@ -12,6 +12,14 @@ export const userIdParamSchema = z.object({
   id: z.string().min(1),
 });
 
+/** Liste opérationnelle bornée ; aucune identité familiale dans sa réponse. */
+export const planningAttentionQuerySchema = z
+  .object({
+    kind: z.enum(['course', 'event', 'rider']).default('course'),
+    page: z.coerce.number().int().min(0).max(10000).default(0),
+  })
+  .strict();
+
 const MEMBER_ROLES = /** @type {[string, string]} */ ([ROLES.INSTRUCTOR, ROLES.CLIENT]);
 
 /**
@@ -51,9 +59,10 @@ export const riderDocumentReviewParamSchema = z.object({
   riderId: z.string().min(1),
 });
 
+/** Seule la licence est un fichier ; le certificat médical est déclaratif (ADR 010). */
 export const adminRiderDocumentParamSchema = z.object({
   riderId: z.string().min(1),
-  docType: z.enum(['medical_certificate', 'license']),
+  docType: z.enum(['license']),
 });
 
 /**

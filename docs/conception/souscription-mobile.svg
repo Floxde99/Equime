@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520" role="img" aria-labelledby="titre description">
+  <title id="titre">Souscription familiale sur mobile</title>
+  <desc id="description">Les choix de chaque cavalier donnent un récapitulatif commun. Si la confirmation signale que le récapitulatif a changé, la famille retrouve ses choix et demande un nouveau calcul.</desc>
+  <defs>
+    <marker id="fleche" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#365452"/>
+    </marker>
+    <style>
+      text { font-family: Arial, sans-serif; fill: #182e2c; }
+      .title { font-weight: 700; font-size: 26px; }
+      .label { font-weight: 700; font-size: 22px; }
+      .detail { font-size: 20px; }
+      .screen { fill: #fff; stroke: #365452; stroke-width: 2; }
+      .group { fill: #f0f4f2; stroke: #899f99; }
+      .action { fill: #244744; }
+      .action-text { fill: #fff; font-size: 18px; font-weight: 700; }
+      .alert { fill: #fff0da; stroke: #9b550d; stroke-width: 2; }
+      .link { fill: none; stroke: #365452; stroke-width: 2.5; marker-end: url(#fleche); }
+    </style>
+  </defs>
+  <rect width="1000" height="520" fill="#f7f9f7"/>
+  <g transform="translate(12 0)">
+    <text class="title" x="0" y="37">Choisir les formules</text>
+    <rect class="screen" x="0" y="58" width="288" height="397" rx="19"/>
+    <text class="label" x="18" y="94">Saison</text>
+    <rect class="group" x="18" y="107" width="252" height="46" rx="5"/>
+    <text class="detail" x="30" y="136">2028–2029 · zone B</text>
+    <rect class="group" x="18" y="173" width="252" height="87" rx="7"/>
+    <text class="label" x="30" y="199">Cavalier A</text>
+    <text class="detail" x="30" y="225">Annuel · 32 séances</text>
+    <text class="detail" x="30" y="249">10 échéances</text>
+    <rect class="group" x="18" y="273" width="252" height="87" rx="7"/>
+    <text class="label" x="30" y="299">Cavalier B</text>
+    <text class="detail" x="30" y="325">Annuel · 32 séances</text>
+    <text class="detail" x="30" y="349">3 échéances</text>
+    <rect class="action" x="12" y="383" width="264" height="48" rx="7"/>
+    <text class="action-text" x="144" y="414" text-anchor="middle">Vérifier le récapitulatif</text>
+  </g>
+  <path class="link" d="M306 408 H351"/>
+  <g transform="translate(356 0)">
+    <text class="title" x="0" y="37">Relire le devis</text>
+    <rect class="screen" x="0" y="58" width="288" height="397" rx="19"/>
+    <text class="label" x="18" y="102">Total famille</text>
+    <text class="title" x="18" y="136">1 998,00 €</text>
+    <rect class="group" x="18" y="154" width="252" height="100" rx="7"/>
+    <text class="label" x="30" y="182">Droits par cavalier</text>
+    <text class="detail" x="30" y="210">A · 32 séances · 999 €</text>
+    <text class="detail" x="30" y="237">B · 32 séances · 999 €</text>
+    <rect class="group" x="18" y="272" width="252" height="75" rx="7"/>
+    <text class="label" x="30" y="301">Échéancier</text>
+    <text class="detail" x="30" y="328">Dates et montants</text>
+    <rect class="action" x="12" y="383" width="264" height="48" rx="7"/>
+    <text class="action-text" x="144" y="414" text-anchor="middle">Confirmer les engagements</text>
+  </g>
+  <text x="673" y="380" text-anchor="middle" font-size="15">Si</text>
+  <text x="673" y="397" text-anchor="middle" font-size="15">conflit</text>
+  <path class="link" d="M650 408 H695"/>
+  <g transform="translate(700 0)">
+    <text class="title" x="0" y="37">Revoir après un conflit</text>
+    <rect class="screen" x="0" y="58" width="288" height="397" rx="19"/>
+    <text class="label" x="18" y="101">Choix conservés</text>
+    <rect class="group" x="18" y="117" width="252" height="81" rx="7"/>
+    <text class="detail" x="30" y="151">Cavalier A · 10 échéances</text>
+    <text class="detail" x="30" y="181">Cavalier B · 3 échéances</text>
+    <rect class="alert" x="18" y="225" width="252" height="104" rx="7"/>
+    <text class="label" x="30" y="254">Le récapitulatif</text>
+    <text class="label" x="30" y="280">a changé</text>
+    <text class="detail" x="30" y="310">Relire le nouveau devis.</text>
+    <rect class="action" x="12" y="383" width="264" height="48" rx="7"/>
+    <text class="action-text" x="144" y="414" text-anchor="middle">Vérifier le récapitulatif</text>
+  </g>
+  <path class="link" d="M844 457 V491 H500 V459"/>
+  <text class="detail" x="674" y="484" text-anchor="middle">Nouveau calcul</text>
+</svg>

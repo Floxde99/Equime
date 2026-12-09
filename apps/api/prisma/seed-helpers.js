@@ -6,6 +6,8 @@
  */
 import argon2 from 'argon2';
 
+import { assertDemoSeedEnvironment } from './seed-safety.js';
+
 /**
  * Hash argon2id (mêmes paramètres que le service auth de la Phase 2).
  * @param {string} password
@@ -74,6 +76,9 @@ export function createRng(seed) {
  * @param {import('../generated/prisma/client.js').PrismaClient} prisma
  */
 export async function resetDatabase(prisma) {
+  await resetDemoFinancialJournal(prisma);
+  await prisma.horseReassignmentTask.deleteMany();
+  await prisma.adminAuditLog.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.notificationPreference.deleteMany();
   await prisma.message.deleteMany();
@@ -87,6 +92,8 @@ export async function resetDatabase(prisma) {
   await prisma.eventRegistration.deleteMany();
   await prisma.event.deleteMany();
   await prisma.courseEnrollment.deleteMany();
+  await prisma.riderContract.deleteMany();
+  await prisma.schoolSeason.deleteMany();
   await prisma.course.deleteMany();
   await prisma.horseHealthLog.deleteMany();
   await prisma.horseAffinity.deleteMany();
@@ -100,4 +107,16 @@ export async function resetDatabase(prisma) {
   await prisma.refreshToken.deleteMany();
   await prisma.newsletterSubscription.deleteMany();
   await prisma.user.deleteMany();
+}
+
+export async function resetDemoFinancialJournal(prisma, environment = process.env) {
+  assertDemoSeedEnvironment(environment);
+  await prisma.$transaction(async (tx) => {
+    const [database] = await tx.$queryRaw`SELECT current_database() AS name`;
+    if (!['equime_test', 'equime_demo'].includes(database.name))
+      throw new Error('Réinitialisation du journal refusée hors base de démonstration');
+    await tx.$executeRaw`ALTER TABLE "financial_events" DISABLE TRIGGER financial_events_append_only`;
+    await tx.$executeRaw`TRUNCATE TABLE "financial_events"`;
+    await tx.$executeRaw`ALTER TABLE "financial_events" ENABLE TRIGGER financial_events_append_only`;
+  });
 }

@@ -32,11 +32,26 @@ export const registerSchema = z.object({
   phone: phoneSchema.optional().or(z.literal('').transform(() => undefined)),
 });
 
-/** Édition du profil connecté (Excel 3.1) — prénom, nom, téléphone. */
+/**
+ * Adresse postale de facturation, sauf opposition explicite du particulier.
+ * Une chaîne vide efface l'adresse.
+ */
+const addressSchema = z
+  .string()
+  .trim()
+  .max(300, 'Adresse trop longue')
+  .transform((value) => value || null);
+
+/** Édition du profil connecté (Excel 3.1) — prénom, nom, téléphone, adresse. */
 export const updateMeSchema = z.object({
   firstName: firstNameSchema,
   lastName: lastNameSchema,
-  phone: phoneSchema.optional().or(z.literal('').transform(() => null)),
+  phone: phoneSchema
+    .nullable()
+    .optional()
+    .or(z.literal('').transform(() => null)),
+  address: addressSchema.nullable().optional(),
+  billingAddressOpposed: z.boolean().optional(),
 });
 
 export const loginSchema = z.object({
@@ -52,6 +67,14 @@ export const resetPasswordSchema = z.object({
   token: z.string().min(1, 'Jeton manquant'),
   password: passwordSchema,
 });
+
+/** Confirmation d'interface : le contrat API reste token + password. */
+export const resetPasswordFormSchema = resetPasswordSchema
+  .extend({ confirmPassword: z.string().min(1, 'Confirmez le nouveau mot de passe') })
+  .refine((value) => value.password === value.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Les mots de passe ne correspondent pas',
+  });
 
 /** Confirmation explicite pour la suppression de compte (US-1.6). */
 export const deleteAccountSchema = z.object({

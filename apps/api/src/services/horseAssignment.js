@@ -2,11 +2,31 @@
 /**
  * Attribution des chevaux — scoring pur + orchestration transactionnelle (EPIC 5).
  */
+import { eventWorkSlots, eventWorkHours } from '@equime/shared';
+
 import { AppError } from '../lib/appError.js';
-import { levelIndex } from '../lib/levels.js';
+import { fitsHorseWeeks } from '../lib/horseWeeks.js';
+import { isLevelInRange, levelIndex } from '../lib/levels.js';
 import { prisma } from '../lib/prisma.js';
 
+import {
+  ACTIVE_COURSE_ENROLLMENT,
+  assertCourseManagementAccess,
+  lockCourseBookings,
+} from './courseBooking.js';
+import {
+  EVENT_RESOURCE_SELECT,
+  assertEventPlanningReady,
+  lockEventInstructor,
+} from './eventReadiness.js';
+import { assertEventResources } from './eventScheduling.js';
+import { horsesWithDatedWork } from './horseWorkload.js';
 import { invalidatePlanningCache } from './planningCache.js';
+import {
+  busyHorseIds,
+  lockHorseAssignments,
+  lockCourseScheduling,
+} from './scheduleAvailability.js';
 
 /**
  * Durée en heures d'un créneau (cours ou stage), jamais négative.
@@ -86,9 +106,16 @@ function isEligibleHorse(horse) {
 /**
  * @param {{ rider: { level: string }, horses: Array<any>, affinitiesByHorseId: Map<string, string>, takenHorseIds: Set<string> }} input
  */
-export function rankCandidateHorses({ rider, horses, affinitiesByHorseId, takenHorseIds }) {
+export function rankCandidateHorses({
+  rider,
+  horses,
+  affinitiesByHorseId,
+  takenHorseIds,
+  durationHours = 0,
+}) {
   return horses
     .filter((horse) => isEligibleHorse(horse))
+    .filter((horse) => fitsHorseWeeks(horse, durationHours))
     .filter((horse) => !takenHorseIds.has(horse.id))
     .map((horse) => {
       const affinity = affinitiesByHorseId.get(horse.id) ?? 'neutral';
@@ -111,15 +138,77 @@ export function rankCandidateHorses({ rider, horses, affinitiesByHorseId, takenH
 }
 
 /**
- * @param {{ course: { startAt: Date, endAt: Date }, enrollments: Array<any>, horses: Array<any>, affinities: Array<any> }} input
+ * @param {{ course: { startAt: Date, endAt: Date, minLevel?: string, maxLevel?: string }, enrollments: Array<any>, horses: Array<any>, affinities: Array<any> }} input
  */
-export function simulateHorseAssignments({ course, enrollments, horses, affinities }) {
-  const durationHours = durationHoursFromRange(course.startAt, course.endAt);
-  const takenHorseIds = new Set(
-    enrollments.map((enrollment) => enrollment.horseId).filter(Boolean)
+export function simulateHorseAssignments({
+  course,
+  enrollments,
+  horses,
+  affinities,
+  busyHorseIds = [],
+  workSlots = [{ startAt: course.startAt, endAt: course.endAt }],
+}) {
+  const durationHours = workSlots.reduce(
+    (sum, slot) => sum + durationHoursFromRange(slot.startAt, slot.endAt),
+    0
   );
+  const takenHorseIds = new Set([
+    ...busyHorseIds,
+    ...enrollments.map((enrollment) => enrollment.horseId).filter(Boolean),
+  ]);
   const assignments = [];
   const conflicts = [];
+  const existingHorseCounts = new Map();
+  for (const entry of enrollments) {
+    if (entry.horseId)
+      existingHorseCounts.set(entry.horseId, (existingHorseCounts.get(entry.horseId) ?? 0) + 1);
+  }
+  for (const [index, enrollment] of enrollments.entries()) {
+    if (
+      enrollment.horseId &&
+      (busyHorseIds.includes(enrollment.horseId) || existingHorseCounts.get(enrollment.horseId) > 1)
+    ) {
+      conflicts.push({
+        index,
+        enrollmentId: enrollment.id,
+        riderId: enrollment.rider.id,
+        riderName: `${enrollment.rider.firstName} ${enrollment.rider.lastName}`,
+        reason: 'Cheval déjà attribué à un autre cavalier sur ce créneau',
+      });
+    }
+    const horse = horses.find((entry) => entry.id === enrollment.horseId);
+    if (
+      course.minLevel &&
+      course.maxLevel &&
+      !isLevelInRange(enrollment.rider.level, course.minLevel, course.maxLevel)
+    ) {
+      conflicts.push({
+        index,
+        enrollmentId: enrollment.id,
+        riderId: enrollment.rider.id,
+        riderName: `${enrollment.rider.firstName} ${enrollment.rider.lastName}`,
+        reason: 'Niveau du cavalier hors de la plage du cours',
+      });
+    }
+    if (horse && levelFit(enrollment.rider.level, horse) === 'under') {
+      conflicts.push({
+        index,
+        enrollmentId: enrollment.id,
+        riderId: enrollment.rider.id,
+        riderName: `${enrollment.rider.firstName} ${enrollment.rider.lastName}`,
+        reason: LEVEL_WARNINGS.under,
+      });
+    }
+    if (horse && !fitsHorseWeeks(horse, durationHours)) {
+      conflicts.push({
+        index,
+        enrollmentId: enrollment.id,
+        riderId: enrollment.rider.id,
+        riderName: `${enrollment.rider.firstName} ${enrollment.rider.lastName}`,
+        reason: 'Plafond hebdomadaire de travail du cheval dépassé',
+      });
+    }
+  }
 
   /** @param {any} enrollment */
   const rankFor = (enrollment) => {
@@ -135,6 +224,7 @@ export function simulateHorseAssignments({ course, enrollments, horses, affiniti
       horses,
       affinitiesByHorseId,
       takenHorseIds,
+      durationHours,
     }).filter((entry) => entry.levelFit !== 'under');
   };
 
@@ -199,9 +289,8 @@ export const assignmentWriter = {
    * Persiste une attribution au sein d'une transaction Prisma.
    * @param {typeof prisma} tx
    * @param {{ enrollmentId: string, horse: { id: string } }} assignment
-   * @param {number} durationHours
    */
-  async apply(tx, assignment, durationHours) {
+  async apply(tx, assignment) {
     await tx.courseEnrollment.update({
       where: { id: assignment.enrollmentId },
       data: {
@@ -209,25 +298,16 @@ export const assignmentWriter = {
         horseAssignedAt: new Date(),
       },
     });
-    await tx.horse.update({
-      where: { id: assignment.horse.id },
-      data: { weeklyLoadHours: { increment: durationHours } },
-    });
   },
   /**
    * Persiste une attribution de stage (Excel 11.2).
    * @param {typeof prisma} tx
    * @param {{ enrollmentId: string, horse: { id: string } }} assignment
-   * @param {number} durationHours
    */
-  async applyEvent(tx, assignment, durationHours) {
+  async applyEvent(tx, assignment) {
     await tx.eventRegistration.update({
       where: { id: assignment.enrollmentId },
       data: { horseId: assignment.horse.id },
-    });
-    await tx.horse.update({
-      where: { id: assignment.horse.id },
-      data: { weeklyLoadHours: { increment: durationHours } },
     });
   },
 };
@@ -237,6 +317,7 @@ async function loadAssignmentContext(courseId, db = prisma) {
     where: { id: courseId },
     include: {
       enrollments: {
+        where: ACTIVE_COURSE_ENROLLMENT,
         include: {
           rider: { select: { id: true, firstName: true, lastName: true, level: true } },
           horse: { select: { id: true, name: true, photoUrl: true } },
@@ -255,7 +336,6 @@ async function loadAssignmentContext(courseId, db = prisma) {
       status: true,
       minLevel: true,
       maxLevel: true,
-      weeklyLoadHours: true,
       maxWeeklyLoadHours: true,
     },
     orderBy: { name: 'asc' },
@@ -270,26 +350,35 @@ async function loadAssignmentContext(courseId, db = prisma) {
           select: { riderId: true, horseId: true, affinity: true },
         });
 
-  return { course, enrollments: course.enrollments, horses, affinities };
+  return {
+    course,
+    enrollments: course.enrollments,
+    horses: await horsesWithDatedWork(db, horses, [course], { courseId }),
+    affinities,
+    busyHorseIds: await busyHorseIds(db, course, { courseId }),
+  };
 }
 
 /**
  * @param {string} courseId
  */
-export async function assignHorsesForSession(courseId) {
+export async function assignHorsesForSession(courseId, actor) {
   const result = await prisma.$transaction(async (tx) => {
-    const context = await loadAssignmentContext(courseId, tx);
-    const simulation = simulateHorseAssignments(context);
-
-    for (const assignment of simulation.assignments) {
-      await assignmentWriter.apply(tx, assignment, simulation.durationHours);
-    }
-
-    return simulation;
+    await lockCourseBookings(tx, courseId);
+    await assertCourseManagementAccess(tx, courseId, actor);
+    await lockHorseAssignments(tx);
+    return assignCourseHorsesInTransaction(tx, courseId);
   });
 
   await invalidatePlanningCache();
   return result;
+}
+
+/** Interne : l'appelant détient le verrou du parent puis le mutex des chevaux. */
+export async function assignCourseHorsesInTransaction(tx, courseId) {
+  const simulation = simulateHorseAssignments(await loadAssignmentContext(courseId, tx));
+  for (const assignment of simulation.assignments) await assignmentWriter.apply(tx, assignment);
+  return simulation;
 }
 
 /**
@@ -317,7 +406,14 @@ export async function runCompatibilityAudit(courseId = undefined) {
       endAt: context.course.endAt,
       assignments: simulation.assignments,
       conflicts: simulation.conflicts,
-      missingHorseCount: simulation.conflicts.length,
+      missingHorseCount: new Set(
+        simulation.conflicts
+          .filter(
+            (conflict) =>
+              !context.enrollments.find((entry) => entry.id === conflict.enrollmentId)?.horseId
+          )
+          .map((conflict) => conflict.enrollmentId)
+      ).size,
     });
   }
   return report;
@@ -327,17 +423,18 @@ export async function runCompatibilityAudit(courseId = undefined) {
  * @param {string} courseId
  * @param {string} enrollmentId
  */
-export async function listHorseOverrideOptions(courseId, enrollmentId) {
-  const context = await loadAssignmentContext(courseId);
+export async function listHorseOverrideOptions(courseId, enrollmentId, db = prisma) {
+  const context = await loadAssignmentContext(courseId, db);
   const enrollment = context.course.enrollments.find((entry) => entry.id === enrollmentId);
   if (!enrollment) throw AppError.notFound('Inscription introuvable');
 
-  const takenHorseIds = new Set(
-    context.course.enrollments
+  const takenHorseIds = new Set([
+    ...context.busyHorseIds,
+    ...context.course.enrollments
       .filter((entry) => entry.id !== enrollmentId)
       .map((entry) => entry.horseId)
-      .filter(Boolean)
-  );
+      .filter(Boolean),
+  ]);
   const affinitiesByHorseId = new Map(
     context.affinities
       .filter((affinity) => affinity.riderId === enrollment.rider.id)
@@ -349,6 +446,7 @@ export async function listHorseOverrideOptions(courseId, enrollmentId) {
     horses: context.horses,
     affinitiesByHorseId,
     takenHorseIds,
+    durationHours: durationHoursFromRange(context.course.startAt, context.course.endAt),
   }).map((entry) => ({
     horseId: entry.horse.id,
     horseName: entry.horse.name,
@@ -363,12 +461,16 @@ export async function listHorseOverrideOptions(courseId, enrollmentId) {
  * @param {string} enrollmentId
  * @param {string} horseId
  */
-export async function overrideAssignedHorse(courseId, enrollmentId, horseId) {
+export async function overrideAssignedHorse(courseId, enrollmentId, horseId, actor) {
   const updated = await prisma.$transaction(async (tx) => {
+    await lockCourseBookings(tx, courseId);
+    await assertCourseManagementAccess(tx, courseId, actor);
+    await lockHorseAssignments(tx);
     const course = await tx.course.findUnique({
       where: { id: courseId },
       include: {
         enrollments: {
+          where: ACTIVE_COURSE_ENROLLMENT,
           include: {
             rider: { select: { id: true, firstName: true, lastName: true, level: true } },
           },
@@ -380,25 +482,9 @@ export async function overrideAssignedHorse(courseId, enrollmentId, horseId) {
     const enrollment = course.enrollments.find((entry) => entry.id === enrollmentId);
     if (!enrollment) throw AppError.notFound('Inscription introuvable');
 
-    const options = await listHorseOverrideOptions(courseId, enrollmentId);
+    const options = await listHorseOverrideOptions(courseId, enrollmentId, tx);
     const selected = options.find((option) => option.horseId === horseId);
     if (!selected) throw AppError.badRequest('Cheval non disponible pour cet override');
-
-    const durationHours = durationHoursFromRange(course.startAt, course.endAt);
-
-    if (enrollment.horseId && enrollment.horseId !== horseId) {
-      await tx.horse.update({
-        where: { id: enrollment.horseId },
-        data: { weeklyLoadHours: { decrement: durationHours } },
-      });
-    }
-
-    if (enrollment.horseId !== horseId) {
-      await tx.horse.update({
-        where: { id: horseId },
-        data: { weeklyLoadHours: { increment: durationHours } },
-      });
-    }
 
     return tx.courseEnrollment.update({
       where: { id: enrollmentId },
@@ -420,7 +506,6 @@ const EVENT_HORSE_SELECT = {
   status: true,
   minLevel: true,
   maxLevel: true,
-  weeklyLoadHours: true,
   maxWeeklyLoadHours: true,
 };
 
@@ -428,6 +513,8 @@ async function loadEventAssignmentContext(eventId, db = prisma) {
   const event = await db.event.findUnique({
     where: { id: eventId },
     include: {
+      instructor: EVENT_RESOURCE_SELECT.instructor,
+      space: EVENT_RESOURCE_SELECT.space,
       registrations: {
         where: { status: { not: 'cancelled' } },
         include: {
@@ -439,6 +526,14 @@ async function loadEventAssignmentContext(eventId, db = prisma) {
     },
   });
   if (!event) throw AppError.notFound('Événement introuvable');
+  assertEventPlanningReady(event);
+  await assertEventResources(db, event, eventId);
+  let workSlots;
+  try {
+    workSlots = eventWorkSlots(event);
+  } catch (error) {
+    throw AppError.conflict(error.message);
+  }
 
   const horses = await db.horse.findMany({
     select: EVENT_HORSE_SELECT,
@@ -456,9 +551,11 @@ async function loadEventAssignmentContext(eventId, db = prisma) {
 
   return {
     course: event,
+    workSlots,
     enrollments: event.registrations,
-    horses,
+    horses: await horsesWithDatedWork(db, horses, workSlots, { eventId }),
     affinities,
+    busyHorseIds: await busyHorseIds(db, event, { eventId }),
   };
 }
 
@@ -468,32 +565,38 @@ async function loadEventAssignmentContext(eventId, db = prisma) {
  */
 export async function assignHorsesForEvent(eventId) {
   return prisma.$transaction(async (tx) => {
-    const context = await loadEventAssignmentContext(eventId, tx);
-    const simulation = simulateHorseAssignments(context);
-
-    for (const assignment of simulation.assignments) {
-      await assignmentWriter.applyEvent(tx, assignment, simulation.durationHours);
-    }
-
-    return simulation;
+    await tx.$queryRaw`SELECT id FROM "events" WHERE id = ${eventId} FOR UPDATE`;
+    await lockCourseScheduling(tx);
+    await lockHorseAssignments(tx);
+    return assignEventHorsesInTransaction(tx, eventId);
   });
+}
+
+/** Interne : mêmes verrous que l'attribution HTTP, sans transaction imbriquée. */
+export async function assignEventHorsesInTransaction(tx, eventId) {
+  await lockEventInstructor(tx, eventId);
+  const simulation = simulateHorseAssignments(await loadEventAssignmentContext(eventId, tx));
+  for (const assignment of simulation.assignments)
+    await assignmentWriter.applyEvent(tx, assignment);
+  return simulation;
 }
 
 /**
  * @param {string} eventId
  * @param {string} registrationId
  */
-export async function listEventHorseOverrideOptions(eventId, registrationId) {
-  const context = await loadEventAssignmentContext(eventId);
+export async function listEventHorseOverrideOptions(eventId, registrationId, db = prisma) {
+  const context = await loadEventAssignmentContext(eventId, db);
   const enrollment = context.enrollments.find((entry) => entry.id === registrationId);
   if (!enrollment) throw AppError.notFound('Inscription introuvable');
 
-  const takenHorseIds = new Set(
-    context.enrollments
+  const takenHorseIds = new Set([
+    ...context.busyHorseIds,
+    ...context.enrollments
       .filter((entry) => entry.id !== registrationId)
       .map((entry) => entry.horseId)
-      .filter(Boolean)
-  );
+      .filter(Boolean),
+  ]);
   const affinitiesByHorseId = new Map(
     context.affinities
       .filter((affinity) => affinity.riderId === enrollment.rider.id)
@@ -505,6 +608,7 @@ export async function listEventHorseOverrideOptions(eventId, registrationId) {
     horses: context.horses,
     affinitiesByHorseId,
     takenHorseIds,
+    durationHours: eventWorkHours(context.course),
   }).map((entry) => ({
     horseId: entry.horse.id,
     horseName: entry.horse.name,
@@ -522,6 +626,10 @@ export async function listEventHorseOverrideOptions(eventId, registrationId) {
  */
 export async function overrideEventAssignedHorse(eventId, registrationId, horseId) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "events" WHERE id = ${eventId} FOR UPDATE`;
+    await lockCourseScheduling(tx);
+    await lockHorseAssignments(tx);
+    await lockEventInstructor(tx, eventId);
     const event = await tx.event.findUnique({
       where: { id: eventId },
       include: {
@@ -538,25 +646,9 @@ export async function overrideEventAssignedHorse(eventId, registrationId, horseI
     const registration = event.registrations.find((entry) => entry.id === registrationId);
     if (!registration) throw AppError.notFound('Inscription introuvable');
 
-    const options = await listEventHorseOverrideOptions(eventId, registrationId);
+    const options = await listEventHorseOverrideOptions(eventId, registrationId, tx);
     const selected = options.find((option) => option.horseId === horseId);
     if (!selected) throw AppError.badRequest('Cheval non disponible pour cet override');
-
-    const durationHours = durationHoursFromRange(event.startAt, event.endAt);
-
-    if (registration.horseId && registration.horseId !== horseId) {
-      await tx.horse.update({
-        where: { id: registration.horseId },
-        data: { weeklyLoadHours: { decrement: durationHours } },
-      });
-    }
-
-    if (registration.horseId !== horseId) {
-      await tx.horse.update({
-        where: { id: horseId },
-        data: { weeklyLoadHours: { increment: durationHours } },
-      });
-    }
 
     return tx.eventRegistration.update({
       where: { id: registrationId },

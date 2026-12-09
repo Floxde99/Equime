@@ -22,7 +22,7 @@ import {
   runCompatibilityAudit,
 } from '@/features/admin/api.js';
 import { PlanningCalendar } from '@/features/planning/components/PlanningCalendar.jsx';
-import { blankToUndefined } from '@/lib/formValues.js';
+import { withClubDatetimes } from '@/lib/formValues.js';
 import { isRidingSpaceType } from '@/lib/spaceOccupancy.js';
 
 const DEFAULT_RANGE = {
@@ -41,6 +41,11 @@ const initialCourseForm = {
   maxLevel: 'galop_3',
   recurrenceEndDate: '',
 };
+const courseFormSchema = withClubDatetimes(createCourseSchema, [
+  'startAt',
+  'endAt',
+  'recurrenceEndDate',
+]);
 
 /** Planning admin — vue structure + création de cours récurrents (US-4.1). */
 export function AdminPlanningPage() {
@@ -50,7 +55,7 @@ export function AdminPlanningPage() {
   const [status, setStatus] = useState('');
   const [createOpen, setCreateOpen] = useState(true);
   const courseForm = useForm({
-    resolver: zodResolver(createCourseSchema),
+    resolver: zodResolver(courseFormSchema),
     defaultValues: initialCourseForm,
   });
 
@@ -76,10 +81,15 @@ export function AdminPlanningPage() {
   const auditMutation = useMutation({ mutationFn: runCompatibilityAudit });
   const createMutation = useMutation({
     mutationFn: createCourse,
-    onSuccess: () => {
+    onSuccess: (course) => {
       qc.invalidateQueries({ queryKey: ['planning'] });
       courseForm.reset(initialCourseForm);
-      setStatus('Cours récurrent créé.');
+      const summary = course.recurrenceRule === 'weekly' ? course.seriesSummary : null;
+      setStatus(
+        summary
+          ? `${summary.createdCount} cours créé(s). ${summary.excludedCount} occurrence(s) exclue(s) pendant les fermetures de la saison.`
+          : 'Cours créé.'
+      );
     },
     onError: (err) => setStatus(err.message),
   });
@@ -159,6 +169,7 @@ export function AdminPlanningPage() {
             createMutation.mutate(body);
           })}
         >
+          <p className="mb-4 text-sm text-muted">Horaires du cours en heure de Marseille.</p>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <Field label="Titre" htmlFor="course-title" error={errors.title?.message}>
               <Input
@@ -213,7 +224,7 @@ export function AdminPlanningPage() {
             <Field
               label="Début"
               htmlFor="course-start"
-              hint="Date et heure de la première séance"
+              hint="Tout cours, même ponctuel ou brouillon, doit être dans une saison publiée et hors fermeture."
               error={errors.startAt?.message}
             >
               <Input
@@ -259,7 +270,7 @@ export function AdminPlanningPage() {
             <Field
               label="Fin de récurrence"
               htmlFor="course-recurrence-end"
-              hint="Optionnel. Si renseigné, le cours est répété chaque semaine jusqu’à cette date."
+              hint="Optionnel. La série utilise une saison publiée : choisissez un premier cours hors fermeture et une fin dans la même saison. Les semaines fermées sont exclues."
               className="sm:col-span-2 xl:col-span-3"
               error={errors.recurrenceEndDate?.message}
             >
@@ -269,7 +280,7 @@ export function AdminPlanningPage() {
                 disabled={busy}
                 lang="fr"
                 invalid={!!errors.recurrenceEndDate}
-                {...courseForm.register('recurrenceEndDate', { setValueAs: blankToUndefined })}
+                {...courseForm.register('recurrenceEndDate')}
               />
             </Field>
           </div>
@@ -297,7 +308,7 @@ export function AdminPlanningPage() {
                 {entry.conflicts.length > 0 ? (
                   <ul className="mt-2 space-y-1 font-sans text-xs text-warning">
                     {entry.conflicts.map((conflict) => (
-                      <li key={conflict.enrollmentId}>
+                      <li key={`${conflict.enrollmentId}:${conflict.reason}`}>
                         {conflict.riderName} — {conflict.reason}
                       </li>
                     ))}

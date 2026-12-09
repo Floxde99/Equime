@@ -8,6 +8,7 @@ import { createApp } from '../app.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
 import { assignmentWriter } from '../services/horseAssignment.js';
+import { getHorse } from '../services/horseService.js';
 
 import {
   accessTokenFor,
@@ -129,8 +130,8 @@ async function createCourseSetup() {
       title: 'Cours phase 4',
       instructorId,
       spaceId: space.id,
-      startAt: new Date('2026-10-01T09:00:00.000Z'),
-      endAt: new Date('2026-10-01T10:00:00.000Z'),
+      startAt: new Date(Date.now() + 7 * 86400000),
+      endAt: new Date(Date.now() + 7 * 86400000 + 3600000),
       capacity: 8,
       minLevel: 'galop_1',
       maxLevel: 'galop_4',
@@ -205,7 +206,7 @@ describe('EPIC 5 — attribution des chevaux', () => {
     const enrollment = await prisma.courseEnrollment.findUniqueOrThrow({
       where: { courseId_riderId: { courseId: course.id, riderId: rider.id } },
     });
-    const refreshedHorse = await prisma.horse.findUniqueOrThrow({ where: { id: horse.id } });
+    const refreshedHorse = await getHorse(horse.id, course.startAt);
 
     expect(enrollment.horseId).toBeNull();
     expect(refreshedHorse.weeklyLoadHours).toBe(0);
@@ -262,11 +263,11 @@ describe('EPIC 5 — attribution des chevaux', () => {
     expect(res.body.enrollment.horse.id).toBe(horseB.id);
 
     const [updatedA, updatedB] = await Promise.all([
-      prisma.horse.findUniqueOrThrow({ where: { id: horseA.id } }),
-      prisma.horse.findUniqueOrThrow({ where: { id: horseB.id } }),
+      getHorse(horseA.id, course.startAt),
+      getHorse(horseB.id, course.startAt),
     ]);
     expect(updatedA.weeklyLoadHours).toBe(0);
-    expect(updatedB.weeklyLoadHours).toBe(3);
+    expect(updatedB.weeklyLoadHours).toBe(1);
   });
 
   it('produit un audit batch sans écriture', async () => {
@@ -340,11 +341,17 @@ describe('EPIC 6 — facturation & abonnements', () => {
     const createRes = await request(app)
       .post('/api/v1/admin/invoices')
       .set(authHeader(adminToken))
-      .send({ familyId: clientFamilyId });
+      .send({
+        familyId: clientFamilyId,
+        items: [{ label: 'Prestation ponctuelle', quantity: 1, unitCents: 8900 }],
+      });
 
     expect(createRes.status).toBe(201);
-    expect(createRes.body.invoice.number).toMatch(/^FAC-2026-\d{4}$/);
-    expect(createRes.body.invoice.totalCents).toBe(8010);
+    expect(createRes.body.invoice.number).toMatch(
+      new RegExp(`^FAC-${new Date().getFullYear()}-\\d{4}$`)
+    );
+    // Aucun tarif mensuel ni réduction familiale implicite sur une facture manuelle.
+    expect(createRes.body.invoice.totalCents).toBe(8900);
 
     const sendRes = await request(app)
       .post(`/api/v1/admin/invoices/${createRes.body.invoice.id}/send`)
@@ -432,54 +439,6 @@ describe('EPIC 6 — facturation & abonnements', () => {
       .set(authHeader(clientToken))
       .send({});
     expect(payRes.status).toBe(400);
-  });
-
-  it("génère les factures d'abonnement du mois sans doublon", async () => {
-    const plan = await prisma.subscriptionPlan.findFirstOrThrow({ where: { name: 'Découverte' } });
-    await prisma.family.update({
-      where: { id: clientFamilyId },
-      data: { subscriptionPlanId: plan.id },
-    });
-
-    const first = await request(app)
-      .post('/api/v1/admin/invoices/generate-subscriptions')
-      .set(authHeader(adminToken))
-      .send({});
-
-    expect(first.status).toBe(200);
-    expect(first.body.createdCount).toBe(1);
-    expect(first.body.skippedCount).toBe(0);
-    expect(first.body.invoices).toHaveLength(1);
-    expect(first.body.invoices[0].family.id).toBe(clientFamilyId);
-    expect(first.body.invoices[0].status).toBe('draft');
-    expect(first.body.invoices[0].totalCents).toBe(4900);
-
-    await prisma.family.update({
-      where: { id: _otherFamilyId },
-      data: { subscriptionPlanId: plan.id },
-    });
-
-    const second = await request(app)
-      .post('/api/v1/admin/invoices/generate-subscriptions')
-      .set(authHeader(adminToken))
-      .send({});
-
-    expect(second.status).toBe(200);
-    expect(second.body.createdCount).toBe(1);
-    expect(second.body.skippedCount).toBe(1);
-    expect(second.body.invoices[0].family.id).toBe(_otherFamilyId);
-
-    const third = await request(app)
-      .post('/api/v1/admin/invoices/generate-subscriptions')
-      .set(authHeader(adminToken))
-      .send({});
-
-    expect(third.status).toBe(200);
-    expect(third.body.createdCount).toBe(0);
-    expect(third.body.skippedCount).toBe(2);
-
-    const invoices = await prisma.invoice.findMany();
-    expect(invoices).toHaveLength(2);
   });
 
   it('liste les brouillons côté admin et les masque au client', async () => {

@@ -9,6 +9,10 @@
 
 ## Légende
 
+Évolution du 16 octobre 2026 (ADR 053) : après modification du niveau depuis `/app/cavaliers`, le profil est conservé avec confirmation du maintien des réservations. Dans `/admin`, la catégorie « Niveau des cavaliers » montre les participations incompatibles, distinctes des séances dont le responsable manque. Les liens existants ouvrent le planning ou les événements pour examen par le club ; aucune désinscription ou restitution n'est déclenchée par cette consultation. L'audit du planning détaille aussi les conflits de niveau.
+
+Évolution du 16 octobre 2026 (ADR 052) : dans `/admin/clients`, l'administration peut suspendre ou réactiver un client ou moniteur. Après suspension, le lien « Vérifier l'encadrement » revient à `/admin`. Le panneau de la vue d'ensemble sépare cours et événements à vérifier ; il permet un remplacement explicite du responsable futur, sans quitter la page, et des liens vers `/admin/planning` ou `/admin/evenements` pour les autres corrections. Les séances commencées restent signalées sans réécriture de leur responsable historique. Il n'y a pas de nouvelle route d'écran.
+
 - Flèche pleine : action de l'utilisateur (lien, bouton, envoi de formulaire).
 - Flèche pointillée : **redirection automatique** par une garde de route.
 - Double cadre : service externe.
@@ -91,7 +95,7 @@ flowchart LR
   AD --> AEV[Événements /admin/evenements]
   AEV -->|attribution des chevaux du stage| AEV
   AD --> CLI[Clients /admin/clients]
-  CLI -->|valider documents, téléverser licence| CLI
+  CLI -->|traiter la déclaration de santé, valider ou téléverser la licence| CLI
   AD --> AFA[Facturation /admin/facturation]
   AFA -->|émettre, relancer| AFA
   AD --> AI[Incidents] & AB[Bénévolat] & AM[Messages] & AN[Notifications]

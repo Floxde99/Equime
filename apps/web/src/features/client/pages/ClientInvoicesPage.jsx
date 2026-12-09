@@ -18,9 +18,9 @@ import {
 } from '@/features/billing/api.js';
 import { InvoiceDetailDialog } from '@/features/billing/components/InvoiceDetailDialog.jsx';
 import { PaymentTestBanner } from '@/features/billing/components/PaymentTestBanner.jsx';
+import { RiderSessionBalances } from '@/features/billing/components/RiderSessionBalances.jsx';
 import { isStripeCheckout } from '@/features/billing/paymentMode.js';
 import { STITCH_PHOTOS } from '@/lib/demoPhotos.js';
-import { useAuthStore } from '@/stores/authStore.js';
 
 const currency = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
 const STATUS_VARIANT = {
@@ -34,28 +34,57 @@ const STATUS_VARIANT = {
 /** Durée maximale du polling de confirmation après retour de Stripe. */
 const CONFIRM_POLL_MAX_MS = 2 * 60 * 1000;
 
+function targetPaid(invoice, installmentId) {
+  return installmentId
+    ? Boolean(invoice?.installments?.find((item) => item.id === installmentId)?.paidAt)
+    : invoice?.status === 'paid';
+}
+
+function targetFailed(invoice, installmentId) {
+  const target = installmentId
+    ? invoice?.installments?.find((item) => item.id === installmentId)
+    : invoice;
+  return Boolean(target?.stripePaymentFailedAt) && !targetPaid(invoice, installmentId);
+}
+
+function nextPayment(invoice) {
+  const next = invoice.installments?.find((item) => !item.paidAt);
+  return {
+    invoiceId: invoice.id,
+    installmentId: next?.id,
+    amountCents: next?.amountCents ?? invoice.totalCents,
+  };
+}
+
 export function ClientInvoicesPage() {
-  const user = useAuthStore((s) => s.user);
-  const quota = user?.sessionQuota ?? 0;
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [openInvoice, setOpenInvoice] = useState(null);
+  const [openInvoiceId, setOpenInvoiceId] = useState(null);
   const confirmAttemptedRef = useRef(null);
   const awaitingConfirm = searchParams.get('paid') === '1';
   const waitingInvoiceId = searchParams.get('invoice');
-  const justConfirmed = searchParams.get('confirmed') === '1';
-  const [pollTimedOut, setPollTimedOut] = useState(false);
+  const waitingInstallmentId = searchParams.get('installment');
+  const [expiredReturn, setExpiredReturn] = useState(null);
+  const returnTarget =
+    awaitingConfirm && waitingInvoiceId
+      ? `${waitingInvoiceId}:${waitingInstallmentId ?? ''}`
+      : null;
+  const pollTimedOut = Boolean(returnTarget && expiredReturn === returnTarget);
 
   // Le polling de confirmation est borné : paiement différé, webhook absent ou
   // URL `?paid=1` rouverte depuis l'historique ne doivent pas interroger l'API
   // indéfiniment.
   useEffect(() => {
-    if (!awaitingConfirm) return undefined;
-    const timer = setTimeout(() => setPollTimedOut(true), CONFIRM_POLL_MAX_MS);
+    if (!returnTarget) return undefined;
+    const timer = setTimeout(() => setExpiredReturn(returnTarget), CONFIRM_POLL_MAX_MS);
     return () => clearTimeout(timer);
-  }, [awaitingConfirm]);
+  }, [returnTarget]);
 
-  const { data: paymentConfig } = useQuery({
+  const {
+    data: paymentConfig,
+    isError: paymentConfigError,
+    refetch: refetchPaymentConfig,
+  } = useQuery({
     queryKey: ['payment-config'],
     queryFn: fetchPaymentConfig,
     staleTime: 60_000,
@@ -71,13 +100,13 @@ export function ClientInvoicesPage() {
     queryKey: ['client-invoices'],
     queryFn: fetchClientInvoices,
     refetchInterval: (query) => {
-      if (!awaitingConfirm || pollTimedOut) return false;
-      const list = query.state.data ?? [];
-      if (waitingInvoiceId) {
-        const target = list.find((inv) => inv.id === waitingInvoiceId);
-        if (target?.status === 'paid') return false;
-      }
-      return 2000;
+      if (!returnTarget || pollTimedOut) return false;
+      const target = query.state.data?.find((inv) => inv.id === waitingInvoiceId);
+      return target &&
+        !targetPaid(target, waitingInstallmentId) &&
+        !targetFailed(target, waitingInstallmentId)
+        ? 2000
+        : false;
     },
   });
 
@@ -89,20 +118,18 @@ export function ClientInvoicesPage() {
   useEffect(() => {
     if (!awaitingConfirm || !waitingInvoiceId) return;
     const target = invoices.find((inv) => inv.id === waitingInvoiceId);
-    if (target?.status === 'paid') {
+    if (targetPaid(target, waitingInstallmentId)) {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
           next.delete('paid');
-          next.delete('invoice');
-          // Porte le message de succès au-delà du nettoyage de `paid`.
           next.set('confirmed', '1');
           return next;
         },
         { replace: true }
       );
     }
-  }, [awaitingConfirm, waitingInvoiceId, invoices, setSearchParams]);
+  }, [awaitingConfirm, waitingInvoiceId, waitingInstallmentId, invoices, setSearchParams]);
 
   const visibleInvoices = invoices.filter(
     (invoice) =>
@@ -110,6 +137,8 @@ export function ClientInvoicesPage() {
   );
 
   const useStripe = isStripeCheckout(paymentConfig);
+  const canPay = !paymentConfigError && (useStripe || paymentConfig?.provider === 'simulated');
+  const openInvoice = invoices.find((invoice) => invoice.id === openInvoiceId) ?? null;
   const hasPayableInvoice = visibleInvoices.some(
     (invoice) => invoice.status === 'sent' || invoice.status === 'overdue'
   );
@@ -123,34 +152,49 @@ export function ClientInvoicesPage() {
           if (!Array.isArray(prev)) return prev;
           return prev.map((inv) => (inv.id === updated.id ? { ...inv, ...updated } : inv));
         });
-        setOpenInvoice((current) =>
-          current?.id === updated.id ? { ...current, ...updated } : current
-        );
       }
       void qc.invalidateQueries({ queryKey: ['client-invoices'] });
-    },
-    onError: () => {
-      // Autoriser un nouvel essai (ex. API pas encore rechargée / 404 transitoire).
-      confirmAttemptedRef.current = null;
     },
   });
 
   useEffect(() => {
-    if (!awaitingConfirm || !waitingInvoiceId || !useStripe) return;
+    if (!returnTarget || !useStripe || pollTimedOut) return;
     if (isPending) return;
     const target = invoices.find((inv) => inv.id === waitingInvoiceId);
-    if (!target || target.status === 'paid') return;
-    if (confirmAttemptedRef.current === waitingInvoiceId) return;
-    confirmAttemptedRef.current = waitingInvoiceId;
-    confirmCheckoutMutation.mutate(waitingInvoiceId);
+    if (
+      !target ||
+      targetPaid(target, waitingInstallmentId) ||
+      targetFailed(target, waitingInstallmentId)
+    )
+      return;
+    if (confirmAttemptedRef.current === returnTarget) return;
+    confirmAttemptedRef.current = returnTarget;
+    confirmCheckoutMutation.mutate({
+      invoiceId: waitingInvoiceId,
+      installmentId: waitingInstallmentId,
+    });
     // Intentionally omit mutation object — fire once per invoice id when unpaid after ?paid=1.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
-  }, [awaitingConfirm, waitingInvoiceId, useStripe, isPending, invoices]);
+  }, [
+    returnTarget,
+    waitingInvoiceId,
+    waitingInstallmentId,
+    useStripe,
+    pollTimedOut,
+    isPending,
+    invoices,
+  ]);
 
   const checkoutMutation = useMutation({
     mutationFn: createCheckoutSession,
-    onSuccess: (result) => {
+    onSuccess: (result, target) => {
       if (result?.url) window.location.assign(result.url);
+      if (result?.settled) {
+        void qc.invalidateQueries({ queryKey: ['client-invoices'] });
+        const next = { confirmed: '1', invoice: target.invoiceId };
+        if (target.installmentId) next.installment = target.installmentId;
+        setSearchParams(next, { replace: true });
+      }
     },
   });
 
@@ -158,7 +202,9 @@ export function ClientInvoicesPage() {
     mutationFn: payInvoice,
     onSuccess: (paid) => {
       qc.invalidateQueries({ queryKey: ['client-invoices'] });
-      setOpenInvoice((current) => (current?.id === paid.id ? paid : current));
+      qc.setQueryData(['client-invoices'], (prev) =>
+        prev?.map((invoice) => (invoice.id === paid.id ? paid : invoice))
+      );
     },
   });
 
@@ -167,18 +213,45 @@ export function ClientInvoicesPage() {
     ? checkoutMutation.variables
     : payMutation.variables;
 
-  function handlePay(invoiceId) {
+  function handlePay(target) {
+    if (!canPay || isAwaitingPayment(target.invoiceId, target.installmentId)) return;
     if (useStripe) {
-      checkoutMutation.mutate(invoiceId);
+      checkoutMutation.mutate(target);
     } else {
-      payMutation.mutate(invoiceId);
+      payMutation.mutate(target);
     }
   }
 
   const waitingInvoice = waitingInvoiceId
     ? invoices.find((inv) => inv.id === waitingInvoiceId)
     : null;
-  const confirmStillPending = awaitingConfirm && waitingInvoice && waitingInvoice.status !== 'paid';
+  const justConfirmed =
+    searchParams.get('confirmed') === '1' && targetPaid(waitingInvoice, waitingInstallmentId);
+  const paymentFailed = awaitingConfirm && targetFailed(waitingInvoice, waitingInstallmentId);
+  const confirmStillPending =
+    awaitingConfirm &&
+    waitingInvoice &&
+    !paymentFailed &&
+    !targetPaid(waitingInvoice, waitingInstallmentId);
+  function isAwaitingPayment(invoiceId, installmentId) {
+    return Boolean(
+      confirmStillPending &&
+      invoiceId === waitingInvoiceId &&
+      (installmentId ?? null) === waitingInstallmentId
+    );
+  }
+
+  async function checkPendingPayment() {
+    if (useStripe) {
+      await confirmCheckoutMutation
+        .mutateAsync({
+          invoiceId: waitingInvoiceId,
+          installmentId: waitingInstallmentId,
+        })
+        .catch(() => undefined);
+    }
+    await refetch();
+  }
   const showConfirmPending = confirmStillPending && !pollTimedOut;
   const showConfirmTimedOut = confirmStillPending && pollTimedOut;
 
@@ -187,10 +260,33 @@ export function ClientInvoicesPage() {
       <PageHeader
         eyebrow="Espace famille"
         title="Historique & facturation"
-        description="Gérez vos abonnements, consultez vos transactions et téléchargez vos justificatifs."
+        description="Consultez vos factures familiales, réglez vos échéances et téléchargez vos justificatifs."
       />
 
       <PaymentTestBanner provider={paymentConfig?.provider} mode={paymentConfig?.mode} />
+      {hasPayableInvoice && !canPay ? (
+        <div>
+          <p role="status" className="font-sans text-sm text-muted">
+            {paymentConfigError
+              ? 'Impossible de vérifier le paiement en ligne.'
+              : paymentConfig?.provider === 'unavailable'
+                ? 'Le paiement en ligne est indisponible. Contactez le secrétariat pour régler votre facture.'
+                : 'Vérification du paiement en ligne…'}
+          </p>
+          {paymentConfigError ? (
+            <Button type="button" variant="secondary" onClick={() => refetchPaymentConfig()}>
+              Réessayer la vérification du paiement
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {checkoutMutation.error ||
+      payMutation.error ||
+      (confirmStillPending && confirmCheckoutMutation.error) ? (
+        <p role="alert" className="font-sans text-sm text-danger">
+          {(checkoutMutation.error ?? payMutation.error ?? confirmCheckoutMutation.error).message}
+        </p>
+      ) : null}
 
       {showConfirmPending ? (
         <p role="status" className="font-sans text-sm text-muted">
@@ -198,11 +294,27 @@ export function ClientInvoicesPage() {
         </p>
       ) : null}
 
-      {showConfirmTimedOut ? (
-        <p role="status" className="font-sans text-sm text-muted">
-          Confirmation en attente : l’enregistrement du paiement peut prendre quelques minutes.
-          Revenez sur cette page plus tard.
+      {paymentFailed ? (
+        <p role="alert" className="font-sans text-sm text-danger">
+          Le paiement a échoué. Vous pouvez réessayer depuis la facture.
         </p>
+      ) : null}
+
+      {showConfirmTimedOut ? (
+        <div className="space-y-2">
+          <p role="status" className="font-sans text-sm text-muted">
+            Le règlement reste en attente. Vous pouvez vérifier son état ou contacter le
+            secrétariat.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            loading={confirmCheckoutMutation.isPending}
+            onClick={checkPendingPayment}
+          >
+            Vérifier le règlement
+          </Button>
+        </div>
       ) : null}
 
       {justConfirmed ? (
@@ -216,11 +328,10 @@ export function ClientInvoicesPage() {
           <div className="space-y-4">
             <Card>
               <p className="font-sans text-xs uppercase tracking-wide text-muted-on-card">
-                Abonnement actuel
+                Droits individuels
               </p>
-              <h2 className="mt-2 font-display text-2xl text-on-card">Forfait famille</h2>
-              <p className="mt-4 font-display text-5xl text-primary">{quota}</p>
-              <p className="mt-1 font-sans text-sm text-muted-on-card">séances restantes</p>
+              <h2 className="mt-2 font-display text-2xl text-on-card">Séances par cavalier</h2>
+              <RiderSessionBalances />
             </Card>
             <div className="overflow-hidden rounded-xl">
               {/* Variantes générées par scripts/optimize-images.mjs (docs/eco-conception.md) */}
@@ -264,7 +375,7 @@ export function ClientInvoicesPage() {
                           <button
                             type="button"
                             className="font-sans text-sm font-semibold text-text underline-offset-4 hover:underline"
-                            onClick={() => setOpenInvoice(invoice)}
+                            onClick={() => setOpenInvoiceId(invoice.id)}
                             aria-label={`Ouvrir la facture ${invoice.number}`}
                           >
                             {invoice.number}
@@ -279,24 +390,35 @@ export function ClientInvoicesPage() {
                         <p className="font-sans text-sm text-text">
                           {currency.format(invoice.totalCents / 100)}
                         </p>
+                        {invoice.installments?.length ? (
+                          <p className="font-sans text-sm text-muted">
+                            {invoice.installments.filter((item) => item.paidAt).length} /{' '}
+                            {invoice.installments.length} échéances réglées
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex gap-2">
                         <Button
                           type="button"
                           variant="ghost"
-                          onClick={() => setOpenInvoice(invoice)}
+                          onClick={() => setOpenInvoiceId(invoice.id)}
                           aria-label={`Voir la facture ${invoice.number}`}
                         >
                           Voir
                         </Button>
-                        {invoice.status === 'sent' || invoice.status === 'overdue' ? (
+                        {canPay && (invoice.status === 'sent' || invoice.status === 'overdue') ? (
                           <Button
                             type="button"
                             variant="secondary"
-                            loading={payPending && payVariables === invoice.id}
-                            onClick={() => handlePay(invoice.id)}
+                            loading={payPending && payVariables?.invoiceId === invoice.id}
+                            disabled={
+                              payPending ||
+                              isAwaitingPayment(invoice.id, nextPayment(invoice).installmentId)
+                            }
+                            onClick={() => handlePay(nextPayment(invoice))}
                           >
-                            Payer
+                            {invoice.installments?.length ? 'Payer l’échéance ' : 'Payer '}
+                            {currency.format(nextPayment(invoice).amountCents / 100)}
                           </Button>
                         ) : null}
                       </div>
@@ -311,15 +433,27 @@ export function ClientInvoicesPage() {
 
       <InvoiceDetailDialog
         open={Boolean(openInvoice)}
-        onClose={() => setOpenInvoice(null)}
+        onClose={() => setOpenInvoiceId(null)}
         invoice={openInvoice}
         pdfPath={openInvoice ? `/client/invoices/${openInvoice.id}/pdf` : null}
         onPay={
-          openInvoice && (openInvoice.status === 'sent' || openInvoice.status === 'overdue')
-            ? () => handlePay(openInvoice.id)
+          canPay &&
+          openInvoice &&
+          (openInvoice.status === 'sent' || openInvoice.status === 'overdue') &&
+          !isAwaitingPayment(openInvoice.id) &&
+          !openInvoice.installments?.length
+            ? () => handlePay(nextPayment(openInvoice))
             : undefined
         }
-        payLoading={payPending && payVariables === openInvoice?.id}
+        onPayInstallment={
+          canPay && openInvoice && ['sent', 'overdue'].includes(openInvoice.status)
+            ? (installmentId) => handlePay({ invoiceId: openInvoice.id, installmentId })
+            : undefined
+        }
+        payLoading={payPending}
+        pendingInstallmentId={
+          confirmStillPending && openInvoice?.id === waitingInvoiceId ? waitingInstallmentId : null
+        }
       />
     </div>
   );

@@ -7,7 +7,6 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
-import { monthlySessionQuota } from '../services/billingService.js';
 
 import {
   accessTokenFor,
@@ -20,6 +19,294 @@ import {
 } from './coreHelpers.js';
 
 const app = createApp();
+
+async function catalogueSeason(startYear = new Date().getUTCFullYear() + 1, published = true) {
+  return prisma.schoolSeason.create({
+    data: {
+      name: 'Catalogue test ' + startYear,
+      schoolZone: 'B',
+      startOn: new Date(startYear + '-09-01'),
+      endOn: new Date(startYear + 1 + '-06-30'),
+      publishedAt: published ? new Date() : null,
+      terms: {
+        create: [
+          {
+            position: 1,
+            startOn: new Date(startYear + '-09-01'),
+            endOn: new Date(startYear + '-12-31'),
+          },
+          {
+            position: 2,
+            startOn: new Date(startYear + 1 + '-01-01'),
+            endOn: new Date(startYear + 1 + '-03-31'),
+          },
+          {
+            position: 3,
+            startOn: new Date(startYear + 1 + '-04-01'),
+            endOn: new Date(startYear + 1 + '-06-30'),
+          },
+        ],
+      },
+      offers: {
+        create: [
+          { planId: classique.id, period: 0, priceCents: 95000, sessionCount: 64 },
+          { planId: decouverte.id, period: 1, priceCents: 35000, sessionCount: 12 },
+        ],
+      },
+    },
+  });
+}
+
+describe('Retrait du modèle mensuel', () => {
+  it('émet une prestation gratuite comme réglée sans réclamer un paiement nul', async () => {
+    const created = await request(app)
+      .post('/api/v1/admin/invoices')
+      .set(authHeader(adminToken))
+      .send({ familyId, items: [{ label: 'Prestation offerte', quantity: 1, unitCents: 0 }] });
+    expect(created.status).toBe(201);
+    const sent = await request(app)
+      .post('/api/v1/admin/invoices/' + created.body.invoice.id + '/send')
+      .set(authHeader(adminToken));
+    expect(sent.status).toBe(200);
+    expect(sent.body.invoice).toMatchObject({ status: 'paid', totalCents: 0 });
+    expect(sent.body.invoice.paidAt).toBe(sent.body.invoice.issuedAt);
+  });
+
+  it('sérialise deux émissions et ne notifie qu’une fois', async () => {
+    const created = await request(app)
+      .post('/api/v1/admin/invoices')
+      .set(authHeader(adminToken))
+      .send({ familyId, items: [{ label: 'Prestation', quantity: 1, unitCents: 1000 }] });
+    const url = '/api/v1/admin/invoices/' + created.body.invoice.id + '/send';
+    const responses = await Promise.all([
+      request(app).post(url).set(authHeader(adminToken)),
+      request(app).post(url).set(authHeader(adminToken)),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+    expect(await prisma.notification.count({ where: { type: 'invoice_created' } })).toBe(1);
+  });
+
+  it('une relance concurrente ne réouvre jamais une facture payée', async () => {
+    const created = await request(app)
+      .post('/api/v1/admin/invoices')
+      .set(authHeader(adminToken))
+      .send({
+        familyId,
+        dueAt: '2025-09-01',
+        items: [{ label: 'Prestation', quantity: 1, unitCents: 1000 }],
+      });
+    const id = created.body.invoice.id;
+    await request(app)
+      .post('/api/v1/admin/invoices/' + id + '/send')
+      .set(authHeader(adminToken))
+      .expect(200);
+    const [paid, reminder] = await Promise.all([
+      request(app)
+        .post('/api/v1/client/invoices/' + id + '/pay')
+        .set(authHeader(clientToken)),
+      request(app)
+        .post('/api/v1/admin/invoices/' + id + '/remind')
+        .set(authHeader(adminToken)),
+    ]);
+    expect(paid.status).toBe(200);
+    expect([200, 400]).toContain(reminder.status);
+    expect(await prisma.invoice.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'paid',
+      paidAt: expect.any(Date),
+    });
+  });
+
+  it('ne qualifie pas d’en retard une échéance future lors d’une relance manuelle', async () => {
+    const created = await request(app)
+      .post('/api/v1/admin/invoices')
+      .set(authHeader(adminToken))
+      .send({
+        familyId,
+        dueAt: '2090-09-01',
+        items: [{ label: 'Prestation', quantity: 1, unitCents: 1000 }],
+      });
+    const id = created.body.invoice.id;
+    await request(app)
+      .post('/api/v1/admin/invoices/' + id + '/send')
+      .set(authHeader(adminToken))
+      .expect(200);
+    const reminder = await request(app)
+      .post('/api/v1/admin/invoices/' + id + '/remind')
+      .set(authHeader(adminToken));
+    expect(reminder.status).toBe(200);
+    expect(reminder.body.invoice.status).toBe('sent');
+  });
+
+  it.each(['get', 'post'])(
+    'la route familiale %s est retirée sans modifier le quota',
+    async (method) => {
+      const res = await request(app)
+        [method]('/api/v1/client/family/subscription')
+        .set(authHeader(clientToken))
+        .send({ subscriptionPlanId: classique.id });
+      expect(res.status).toBe(410);
+      const family = await prisma.family.findUniqueOrThrow({ where: { id: familyId } });
+      expect(family.sessionQuota).toBe(0);
+      expect(family.subscriptionPlanId).toBeNull();
+      expect(await prisma.riderContract.count()).toBe(0);
+    }
+  );
+
+  it('retire le changement admin sans réinitialiser un quota historique', async () => {
+    await prisma.family.update({
+      where: { id: familyId },
+      data: { subscriptionPlanId: decouverte.id, sessionQuota: 1 },
+    });
+    const res = await request(app)
+      .patch('/api/v1/admin/families/' + familyId + '/subscription')
+      .set(authHeader(adminToken))
+      .send({ subscriptionPlanId: classique.id });
+    expect(res.status).toBe(410);
+    expect(await prisma.family.findUniqueOrThrow({ where: { id: familyId } })).toMatchObject({
+      subscriptionPlanId: decouverte.id,
+      sessionQuota: 1,
+    });
+  });
+
+  it('retire la génération mensuelle même avec une ancienne formule attribuée', async () => {
+    await prisma.family.update({
+      where: { id: familyId },
+      data: { subscriptionPlanId: classique.id },
+    });
+    const res = await request(app)
+      .post('/api/v1/admin/invoices/generate-subscriptions')
+      .set(authHeader(adminToken));
+    expect(res.status).toBe(410);
+    expect(await prisma.invoice.count()).toBe(0);
+  });
+
+  it('préserve les contrôles de rôle sur les routes retirées', async () => {
+    expect((await request(app).post('/api/v1/client/family/subscription')).status).toBe(401);
+    expect(
+      (
+        await request(app)
+          .patch('/api/v1/admin/families/' + familyId + '/subscription')
+          .set(authHeader(clientToken))
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/admin/invoices/generate-subscriptions')
+          .set(authHeader(clientToken))
+      ).status
+    ).toBe(403);
+  });
+
+  it('exige des lignes explicites au lieu de facturer la formule historique', async () => {
+    await prisma.family.update({
+      where: { id: familyId },
+      data: { subscriptionPlanId: classique.id },
+    });
+    const res = await request(app)
+      .post('/api/v1/admin/invoices')
+      .set(authHeader(adminToken))
+      .send({ familyId });
+    expect(res.status).toBe(400);
+    expect(await prisma.invoice.count()).toBe(0);
+  });
+
+  it('calcule une facture manuelle sans quotas ni réduction implicite', async () => {
+    const res = await request(app)
+      .post('/api/v1/admin/invoices')
+      .set(authHeader(adminToken))
+      .send({
+        familyId,
+        items: [
+          { label: 'Location de matériel', quantity: 2, unitCents: 1200 },
+          { label: 'Prestation ponctuelle', quantity: 1, unitCents: 300 },
+        ],
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.invoice).toMatchObject({ status: 'draft', totalCents: 2700 });
+    expect(res.body.invoice.installments).toEqual([]);
+    expect(await prisma.riderContract.count()).toBe(0);
+    expect((await prisma.family.findUniqueOrThrow({ where: { id: familyId } })).sessionQuota).toBe(
+      0
+    );
+  });
+
+  it('refuse un total hors limite et un ancien tarif passé à la formule', async () => {
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/admin/invoices')
+          .set(authHeader(adminToken))
+          .send({ familyId, items: [{ label: 'Trop élevé', quantity: 2, unitCents: 2147483647 }] })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/admin/subscription-plans')
+          .set(authHeader(adminToken))
+          .send({ name: 'Ancien tarif', sessionsPerWeek: 1, priceCents: 4900 })
+      ).status
+    ).toBe(400);
+    expect(await prisma.invoice.count()).toBe(0);
+  });
+
+  it('crée une formule sans prix mensuel ; le tarif reste à configurer par saison', async () => {
+    const res = await request(app)
+      .post('/api/v1/admin/subscription-plans')
+      .set(authHeader(adminToken))
+      .send({ name: 'Nouvelle formule', sessionsPerWeek: 1 });
+    expect(res.status).toBe(201);
+    expect(res.body.plan).not.toHaveProperty('priceCents');
+    expect(
+      (await prisma.subscriptionPlan.findUniqueOrThrow({ where: { id: res.body.plan.id } }))
+        .priceCents
+    ).toBe(0);
+    expect((await request(app).get('/api/v1/public/plans')).body.plans).toEqual([]);
+  });
+});
+
+describe('Catalogue saisonnier public', () => {
+  it('ne publie aucun ancien prix mensuel sans offre publiée', async () => {
+    const res = await request(app).get('/api/v1/public/plans');
+    expect(res.status).toBe(200);
+    expect(res.body.plans).toEqual([]);
+  });
+
+  it('présente les prix par cavalier, droits, dates et modes de paiement', async () => {
+    const season = await catalogueSeason();
+    const res = await request(app).get('/api/v1/public/plans');
+    expect(res.status).toBe(200);
+    expect(res.body.plans).toHaveLength(2);
+    const annual = res.body.plans.find((plan) => plan.id === classique.id);
+    expect(annual).not.toHaveProperty('priceCents');
+    expect(annual.offers[0]).toMatchObject({
+      seasonId: season.id,
+      period: 0,
+      priceCents: 95000,
+      sessionCount: 64,
+      paymentCounts: [3, 10],
+    });
+    expect(res.body.plans.find((plan) => plan.id === decouverte.id).offers[0]).toMatchObject({
+      period: 1,
+      priceCents: 35000,
+      paymentCounts: [1],
+    });
+  });
+
+  it('exclut les brouillons, les saisons expirées et les formules inactives', async () => {
+    await catalogueSeason(undefined, false);
+    await catalogueSeason(new Date().getUTCFullYear() - 3);
+    expect((await request(app).get('/api/v1/public/plans')).body.plans).toEqual([]);
+    await prisma.schoolSeason.updateMany({
+      where: { publishedAt: null },
+      data: { publishedAt: new Date() },
+    });
+    await prisma.subscriptionPlan.update({ where: { id: classique.id }, data: { active: false } });
+    const plans = (await request(app).get('/api/v1/public/plans')).body.plans;
+    expect(plans.map((plan) => plan.id)).toEqual([decouverte.id]);
+  });
+});
 
 let adminToken;
 let clientToken;
@@ -72,98 +359,6 @@ afterAll(async () => {
   await prisma.subscriptionPlan.deleteMany();
   await prisma.$disconnect();
   redis.disconnect();
-});
-
-describe('monthlySessionQuota', () => {
-  it('vaut séances/semaine × 4', () => {
-    expect(monthlySessionQuota(1)).toBe(4);
-    expect(monthlySessionQuota(2)).toBe(8);
-  });
-});
-
-describe('GET /api/v1/public/plans', () => {
-  it('liste uniquement les formules actives, sans authentification', async () => {
-    const res = await request(app).get('/api/v1/public/plans');
-
-    expect(res.status).toBe(200);
-    expect(res.body.plans).toHaveLength(2);
-    expect(res.body.plans.map((p) => p.name).sort()).toEqual(['Classique', 'Découverte']);
-    expect(res.body.plans[0]).not.toHaveProperty('active');
-  });
-});
-
-describe('Souscription client (Excel 8.2)', () => {
-  it('associe la formule et initialise le quota si la famille n’a pas de plan', async () => {
-    const res = await request(app)
-      .post('/api/v1/client/family/subscription')
-      .set(authHeader(clientToken))
-      .send({ subscriptionPlanId: classique.id });
-
-    expect(res.status).toBe(201);
-    expect(res.body.subscription.subscriptionPlanId).toBe(classique.id);
-    expect(res.body.subscription.sessionQuota).toBe(8);
-    expect(res.body.subscription.subscriptionPlan.name).toBe('Classique');
-
-    const family = await prisma.family.findUniqueOrThrow({ where: { id: familyId } });
-    expect(family.sessionQuota).toBe(monthlySessionQuota(classique.sessionsPerWeek));
-  });
-
-  it('répond 409 si une formule est déjà associée', async () => {
-    await request(app)
-      .post('/api/v1/client/family/subscription')
-      .set(authHeader(clientToken))
-      .send({ subscriptionPlanId: decouverte.id });
-
-    const second = await request(app)
-      .post('/api/v1/client/family/subscription')
-      .set(authHeader(clientToken))
-      .send({ subscriptionPlanId: classique.id });
-
-    expect(second.status).toBe(409);
-    expect(second.body.error.message).toMatch(/secrétariat/i);
-
-    const family = await prisma.family.findUniqueOrThrow({ where: { id: familyId } });
-    expect(family.subscriptionPlanId).toBe(decouverte.id);
-  });
-
-  it('interdit au client de changer la formule via PATCH admin', async () => {
-    const res = await request(app)
-      .patch(`/api/v1/admin/families/${familyId}/subscription`)
-      .set(authHeader(clientToken))
-      .send({ subscriptionPlanId: classique.id });
-
-    expect(res.status).toBe(403);
-  });
-
-  it('n’expose pas de PATCH client pour changer de formule', async () => {
-    const res = await request(app)
-      .patch('/api/v1/client/family/subscription')
-      .set(authHeader(clientToken))
-      .send({ subscriptionPlanId: classique.id });
-
-    expect(res.status).toBe(404);
-  });
-});
-
-describe('Changement de formule admin (Excel 8.2)', () => {
-  it('change le plan et réinitialise le quota', async () => {
-    await prisma.family.update({
-      where: { id: familyId },
-      data: { subscriptionPlanId: decouverte.id, sessionQuota: 1 },
-    });
-
-    const res = await request(app)
-      .patch(`/api/v1/admin/families/${familyId}/subscription`)
-      .set(authHeader(adminToken))
-      .send({ subscriptionPlanId: classique.id });
-
-    expect(res.status).toBe(200);
-    expect(res.body.subscription.subscriptionPlanId).toBe(classique.id);
-    expect(res.body.subscription.sessionQuota).toBe(8);
-
-    const family = await prisma.family.findUniqueOrThrow({ where: { id: familyId } });
-    expect(family.sessionQuota).toBe(8);
-  });
 });
 
 describe('Création et édition de membres (Excel 7.1)', () => {

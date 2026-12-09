@@ -1,5 +1,7 @@
 # Backlog produit — Equime
 
+> Mise au point du 16 octobre 2026 : la fiabilisation actuelle est un projet individuel de formation à l'école RI7 (02/02/2026–18/12/2026), selon les informations du candidat. Les sprints ci-dessous sont un découpage documentaire historique, pas la preuve d'un travail en équipe ou d'un relevé de temps. Les cases cochées anciennes demandent une preuve datée et ne certifient pas le worktree courant. Le [dossier de projet](dossier-projet-formation.md) est une rédaction de travail, distincte du DP et du diaporama ; sa pagination et sa validation personnelle restent à réaliser.
+>
 > Livrable Phase 1, maintenu en continu (règle n° 6). User stories au format
 > « En tant que [rôle], je veux [action] afin de [bénéfice] », avec critères d'acceptation testables,
 > priorisées **MoSCoW** (M = Must, S = Should, C = Could, W = Won't pour cette version).
@@ -16,8 +18,8 @@
 | S4 | Phase 4 | L'attribution des chevaux et la facturation fonctionnent de bout en bout | ✅ Terminé |
 | S5 | Phase 5 | Modules relationnels : messagerie, incidents, bénévolat, événements, notifications | ✅ Terminé |
 | CDC | Conformité Excel | Écarts Must/Should : profil, absences, staff, documents, vitrine, factures batch | ✅ Terminé |
-| S6 | Phase 6 | Application recettée, déployée en préprod puis prod | ✅ Terminé |
-| S7 | Phase 7 | Dossier professionnel consolidé | ✅ Terminé |
+| S6 | Phase 6 | Application recettée, déployée en préprod puis prod | Partiel : recettes locales datées disponibles ; déploiement de la révision actuelle non vérifié |
+| S7 | Phase 7 | Dossier professionnel consolidé | En cours : dossier de projet rédigé en version de travail ; DP, diaporama et pagination finale non attestés |
 
 ---
 
@@ -51,6 +53,8 @@ Critères d'acceptation :
 - [x] Chaque refresh **rotate** le token (l'ancien est révoqué, le nouveau hérite de la famille).
 - [x] La réutilisation d'un refresh révoqué révoque **toute la famille** (toutes les sessions de cette lignée).
 - [x] Un seul refresh concurrent même si plusieurs requêtes échouent simultanément.
+- [x] Délais HTTP bornant aussi le corps de réponse ; panne temporaire de refresh récupérable et reprise initiale explicite ; mutation interrompue sans rejeu automatique (ADR 028).
+- [ ] Diagnostiquer la latence intermittente de création du calendrier et sa mise à jour UI ; une trace montre un 201 après environ 4,56 s sans cause racine établie.
 
 ### US-1.4 — Mot de passe oublié `M`
 **En tant qu'** utilisateur, **je veux** réinitialiser mon mot de passe par email **afin de** récupérer l'accès à mon compte.
@@ -241,7 +245,8 @@ Critères d'acceptation :
 Critères d'acceptation :
 - [x] Le client ne voit que les factures de sa famille.
 - [x] Les brouillons restent invisibles côté client (seules envoyée / payée / en retard).
-- [x] Paiement réel : `POST /client/invoices/:id/checkout` → redirect Stripe ; webhook → statut `paid` + notification `payment_confirmed` (idempotent).
+- [x] Facture sans échéancier : `POST /client/invoices/:id/checkout` → redirection Stripe ; encaissement et notification idempotents, vérifiés avec réponses Stripe simulées.
+- [x] Facture de forfait : checkout, confirmation et paiement simulé ciblent une échéance ; montant, devise, session et facture vérifiés ; facture soldée uniquement à la dernière échéance. Validation Stripe distante restante.
 - [x] Sans Stripe en development/test : paiement simulé `POST …/pay` conservé pour CI/E2E.
 - [x] Bandeau « Mode test » si clés `sk_test_`.
 - [x] PDF téléchargeable (`GET /client/invoices/:id/pdf`) pour les factures visibles ; 404 si brouillon ou facture d'une autre famille.
@@ -365,12 +370,174 @@ Critères d'acceptation :
 | Multi-centres (multi-tenant) | Un seul centre ; l'architecture n'y fait pas obstacle |
 | Groupes de plus de 2 dans l'UI messagerie v1 | Le modèle supporte les groupes ; l'UI v1 reste 1-à-1 |
 
+## Fiabilisation — contrats saisonniers (12 octobre 2026)
+
+Les cases historiques précédentes décrivent la livraison initiale. Elles ne prouvent pas l'alignement avec les règles métier clarifiées lors de la fiabilisation. Le modèle mensuel par famille doit être remplacé.
+
+### US-F.1 — Configurer une saison et ses tarifs individuels
+
+**En tant qu'** administrateur, **je veux** définir la saison de septembre à juin, les trois trimestres, les vacances et les tarifs par cavalier **afin de** préparer des contrats sans inventer les droits ni les prix.
+
+Critères d'acceptation :
+
+- [x] Zone scolaire configurable, avec B proposée pour Marseille.
+- [x] Dates civiles réelles, trois trimestres continus, fermetures ordonnées dans la saison.
+- [x] Prix total et nombre de séances explicites par formule et période annuelle ou trimestrielle.
+- [x] Modifications atomiques des brouillons ; aucune écriture client autorisée.
+- [x] Publication après confirmation ; tarifs et calendrier figés ; brouillons exclus du catalogue public.
+- [x] Deux publications concurrentes couvrant les mêmes dates ne réussissent pas toutes les deux.
+- [x] Saisie et persistance vérifiées dans le navigateur desktop et mobile ; tests API isolés.
+- [x] Dates de paiement en trois ou dix fois configurables, sans renouvellement de droits ni modification des dates d'engagement ; aides de saisie et cas de calendrier vérifiés.
+- [x] Reprise de configuration, retrait du catalogue public et republication avant l'ajout du modèle de contrats.
+- [x] Repassage en brouillon uniquement tant qu'aucun contrat ne dépend de la saison ; verrou commun avec la souscription et test API.
+
+### US-F.3 — Préserver la cohérence du planning lors des modifications
+
+**En tant qu'** administrateur, **je veux** modifier un cours sans invalider ses inscriptions **afin de** garder un planning réalisable et des droits cohérents.
+
+Critères d'acceptation :
+
+- [x] Dates et niveaux validés après fusion avec l'état verrouillé du cours.
+- [x] Capacité jamais inférieure au nombre d'inscriptions actives, y compris avec une inscription concurrente.
+- [x] Plage de niveaux compatible avec les inscrits ; aucun retour en brouillon d'un cours réservé.
+- [x] Déplacement dans les limites des engagements déjà débités, sans transfert de séances entre saisons.
+- [x] Chevauchements entre cours interdits par cavalier, même avec deux inscriptions concurrentes ou un forçage admin ; séances adjacentes autorisées.
+- [x] Dossier du cavalier relu sous verrou avant réservation ; créneaux conflictuels exclus des propositions.
+- [x] Famille avertie une seule fois par déplacement, même pour plusieurs enfants.
+- [ ] Gestion atomique d'un déplacement avec chevaux attribués ; en attendant, annulation puis recréation pour préserver droits et charge.
+- [x] Conflits cours/stages pour les cavaliers et chevaux, réservations et affectations concurrentes protégées ; audit des doubles affectations existantes (ADR 025).
+- [x] Occupation du moniteur et de l'espace protégée en concurrence pour les cours, séries atomiques et capacité du lieu contrôlée (ADR 026).
+- [x] Modification d'espace compatible avec les cours actifs et conservation des espaces référencés par l'historique.
+- [x] Ressources structurées de moniteur/espace pour les nouveaux stages, disponibilité entre cours/stages, horaires communs aux chevaux et protection de la capacité du lieu (ADR 049 ; 657 tests API et recette globale 62/62 desktop/mobile).
+- [x] Refuser nouvelles inscriptions et attributions sur les anciens événements incomplets, conserver leur annulation et permettre une réparation explicite ; seeds organisés et facturés avec garde-fous locaux (ADR 050 ; 675 tests API, 190 unités frontend, recette finale 64/64 desktop/mobile et 16/16 sur seed).
+- [ ] Régulariser effectivement les anciens événements de l'instance par le club, sans déduire des références depuis un lieu libre.
+- [x] Refuser les nouvelles réservations de cours si le moniteur est suspendu, anonymisé ou de rôle incompatible, avant tout débit et même en forçage ; retirer la proposition et préserver l'absence des inscrits existants (ADR 051 ; 78 tests ciblés, relance globale 681 tests API/54 fichiers réussie).
+- [x] Signalement dérivé et paginé des responsables inéligibles pour les cours/stages programmés, deux totaux simultanés, remplacement explicite protégé par les contrôles de ressources et conservation de l'historique commencé ; suspension/réactivation des moniteurs dans l'annuaire (ADR 052 ; 697 API, 190 unités frontend, build et recette finale 66/66 desktop/mobile ; captures inspectées et formulaire mobile corrigé).
+- [x] Correction du niveau enregistrée avec participations incompatibles signalées au club, sans annulation, retrait de monture ni restitution automatique ; plage du cours et minimum du cheval explicités, audit d'attribution cohérent, données actuelles après anonymisation (ADR 053 ; preuves locales détaillées dans le cahier de tests).
+- [ ] Autres changements de profil après inscription ou programmation : documents et contraintes d'attribution au-delà du niveau, suivi opérationnel. L'éligibilité du moniteur est relue avant une nouvelle opération de stage (ADR 050), avant réservation de cours sous verrou (ADR 051), et les séances déjà programmées sont signalées au tableau de bord (ADR 052). Le niveau est traité par l'ADR 053. Les alertes ne prouvent pas leur prise en charge humaine.
+- [x] Calcul de charge des chevaux par semaine civile et durée réellement travaillée des stages sur plusieurs jours ; horaires quotidiens saisis, nuits/pauses exclues, plafond de chaque semaine vérifié (ADR 046/047).
+- [x] Passage au repos/indisponibilité/blessure : retrait des seules montures futures, intention durable et tentative automatique, sans retirer les inscriptions ni restituer leur débit ; notification au moniteur du cours si manque (ADR 048, API et navigateur ciblé vérifiés).
+- [x] Alerte de monture au responsable actif du stage et écran moniteur de ses événements/inscrits, repli administration si responsable absent/inactif (ADR 048/049 ; API et recette globale 62/62 desktop/mobile).
+- [x] Séries hebdomadaires conservant l'heure civile Europe/Paris aux changements d'heure ; refus des heures inexistantes/doubles et borne annuelle (ADR 027).
+- [x] Génération des nouvelles séries hors fermetures de la saison publiée, bilan explicite et protection des déplacements/publications/reprises du calendrier (ADR 029).
+- [ ] Contrôler les séries historiques sans les déplacer automatiquement ; contraindre la création des cours ponctuels au calendrier scolaire.
+- [ ] Interface dédiée de modification et validation navigateur de ce parcours API.
+
+Voir [ADR 018](adr/018-coherence-des-cours-et-creneaux-individuels.md) et les résultats datés du cahier de tests.
+
+### US-F.2 — Souscrire par cavalier et facturer la famille
+
+**En tant que** famille, **je veux** choisir une formule annuelle ou trimestrielle pour chaque enfant et recevoir une facture groupée **afin de** gérer leurs inscriptions et les réductions applicables.
+
+Critères d'acceptation :
+
+- [x] Un contrat et un solde de séances distincts par cavalier, sans transfert de droits entre enfants ; débit atomique et clé étrangère composée.
+- [x] Instantané du prix, de la réduction, de la période d'engagement et des droits lors de la souscription.
+- [x] Engagement annuel inchangé quel que soit le paiement choisi en dix ou trois fois.
+- [x] Engagement trimestriel rattaché à l'un des trois trimestres configurés.
+- [x] Contrats distincts, devis serveur et création atomique d'une facture groupée ; somme exacte des échéances, confirmation concurrente protégée.
+- [x] Souscription client et consultation admin vérifiées dans Chrome sur mobile et desktop, puis après rechargement.
+- [x] Facture de forfait groupée avec paiements par échéance, total exact et transitions idempotentes ; interface et tests locaux isolés. Voir ADR 016.
+- [x] Retrait des anciennes opérations de souscription et facturation mensuelles et de leurs interfaces ; réponses 410 authentifiées, sans conversion arbitraire des prix historiques. Voir ADR 017.
+- [x] Remplacement des seeds généraux par une saison zone B, des contrats individuels, factures familiales et débits traçables, vérifiés sur PostgreSQL isolé.
+- [x] Adaptation et réexécution locale des seize anciens E2E sur fixtures saisonnières dans la stack isolée ; numéro de facture lu à l'écran.
+- [x] Réservation et absence reliées au contrat débité ; restitution unique dans la même saison.
+- [x] Absence de réservation pendant une fermeture et de rattrapage après la fin de saison ; jour civil de Marseille et fin du cours vérifiés.
+- [ ] Interfaces client et admin, graines de démonstration, tests et documents CDA alignés avec ce modèle.
+
+Voir [ADR 013](adr/013-calendrier-et-tarifs-saisonniers.md), [ADR 014](adr/014-engagements-par-cavalier-et-facture-familiale.md), [ADR 015](adr/015-debits-individuels-et-limites-scolaires.md), [ADR 016](adr/016-paiements-par-echeance.md), [ADR 017](adr/017-retrait-du-modele-mensuel.md), [ADR 021](adr/021-jeux-de-demonstration-saisonniers.md) et les preuves datées dans le cahier de tests. Les débits individuels, paiements partiels et seeds saisonniers sont vérifiés localement ; les intégrations distantes et garanties d'exploitation restent ouvertes.
+
+### US-F.4 — Récupérer un compte sans conserver de sessions antérieures
+
+**En tant qu'** utilisateur, **je veux** qu'une réinitialisation du mot de passe invalide les anciennes sessions et les autres liens déjà demandés **afin de** reprendre le contrôle du compte.
+
+- [x] Consommation conditionnelle du lien, changement du hash et révocation dans une transaction unique.
+- [x] Un seul succès pour deux resets simultanés ; les autres liens sont invalidés.
+- [x] Version de session en base comparée au JWT à chaque requête protégée.
+- [x] Rotation, émission et révocation sérialisées sur l'utilisateur ; hash vérifié relu avant émission.
+- [x] Nouvelle connexion possible après levée de suspension, anciennes sessions toujours invalidées.
+- [x] Tests API de concurrence et de révocation globale après disparition des entrées Redis.
+- [ ] Livraison distante des e-mails et comportement de récupération complet dans le navigateur.
+- [ ] Garanties durables de révocation ciblée d'une famille en cas de perte de Redis.
+
+Voir [ADR 019](adr/019-reinitialisation-atomique-et-revocation-durable.md) et le cahier de tests.
+
+### US-F.5 — Réserver une place bénévole fiable
+
+**En tant que** famille, **je veux** connaître mon inscription et pouvoir libérer ma place avant la mission **afin de** participer sans doublon ni dépassement de capacité.
+
+- [x] Verrou commun à l'inscription, à la modification, à la suppression et à la désinscription.
+- [x] Dernière place et doublons protégés en concurrence ; capacité jamais inférieure aux inscrits.
+- [x] Dates validées après fusion du PATCH ; fin facultative effaçable explicitement.
+- [x] Inscription personnelle consultable sans identité des autres bénévoles.
+- [x] Désinscription du compte authentifié avant le début, idempotente et libératrice.
+- [x] Erreurs de chargement avec réessai ; suppression refusée expliquée dans le dialogue.
+- [ ] Annulation de mission et notifications lors d'un changement de créneau.
+- [ ] Pagination et éventuelle liste nominative administrative à cadrer.
+
+Voir [ADR 020](adr/020-capacite-et-parcours-benevolat.md) et les preuves datées du cahier de tests.
+
+### US-F.6 — Inscrire et annuler un stage sans perdre la cohérence financière
+
+- [x] Inscription et facture atomiques ; contrôle du tarif affiché.
+- [x] Annulation avant début, famille propriétaire, libération unique de la place et du cheval.
+- [x] Facture impayée annulée ; paiement conservé avec signalement de remboursement manuel.
+- [x] Paiement Stripe tardif enregistré sans réactivation de l'inscription.
+- [x] Intention Checkout durable avant création distante, paramètres figés, association récupérable par webhook vérifié, reprise bornée et blocage après changement de clé ; liste paginée et vérification explicite d'une session par le club, sans déclencher de paiement (ADR 055 ; preuves locales dans le cahier de tests).
+- [x] Inscriptions familiales persistantes et confirmation de l'annulation dans l'interface.
+- [x] PATCH fusionné, capacité et modification des dates/tarifs protégées ; historique non supprimable.
+- [x] Registre du remboursement manuel intégral réalisé et réinscription après régularisation (ADR 024).
+- [x] Export des encaissements ponctuels, échéances réglées et remboursements consignés à leur propre date de Marseille, sans double total du forfait, sans identité familiale ni troncature silencieuse ; formulaire, contrôles d'accès et recette locale (ADR 054).
+- [ ] Rapprochement des opérations distantes/bancaires, journal immuable des transitions financières et rectification des saisies. L'export ADR 054 ne reconstruit pas de mouvements inconnus.
+- [x] Auteur authentifié et effets de chaque vérification Stripe administrative réussie journalisés atomiquement avec l'association/règlement ; historique paginé réservé au club et identités anonymisées masquées (ADR 056 ; preuves locales au cahier de tests).
+- [ ] Rapprochement automatique des intentions sans webhook, résolution prouvée d'une tentative sans session distante retrouvée et validation Stripe réelle. L'ADR 055 permet une association vérifiée, sans assimiler une absence de preuve à une absence de paiement ; le journal ADR 056 ne couvre pas toutes les transitions financières.
+- [ ] Journal complet des transitions et reprise durable des notifications.
+
+Voir [ADR 023](adr/023-cycle-de-vie-des-stages.md). La présence de cases réalisées ne vaut pas validation générale du module.
+
 ## Traçabilité
+
+### US-F.7 — Retracer les transitions financières sans réécrire leur histoire
+
+**En tant que** gestionnaire du club, **je veux** consulter les changements financiers avec leur origine et leurs effets **afin de** expliquer une facture, un paiement tardif ou un remboursement sans reconstruire l'histoire à partir de son seul état courant.
+
+État vérifié en recette locale le 10 novembre 2026. [ADR 066](adr/066-journal-financier-par-facture.md) · [Preuves](preuves/2026-11-10-journal-financier/README.md)
+
+- [x] Couvrir l'émission, les règlements complets et par échéance, les annulations de stage facturé, les remboursements et les associations Checkout avec des types distincts.
+- [x] Écrire le journal et l'effet financier dans la même transaction. Le refus SQL du journal annule le règlement et empêche sa notification.
+- [x] Limiter les instantanés aux statuts, montants, dates et identifiants financiers. Distinguer l'auteur local de la source système ou Stripe.
+- [x] Conserver un seul mouvement lors des rejeux concurrents. Les vérifications répétées gardent leur propre historique dans l'ADR 056.
+- [x] Réserver la consultation au club et la borner à vingt entrées par page avec un curseur stable.
+- [x] Bloquer `UPDATE`, `DELETE` et `TRUNCATE` ordinaires et documenter la limite liée aux privilèges de modification du schéma.
+- [x] Vérifier l'émission gratuite, les règlements partiels et finaux, le paiement tardif, le remboursement, la concurrence, le rollback et l'anonymisation.
+- [x] Séparer le compte API et le propriétaire dans la configuration de déploiement. [ADR 067](adr/067-separation-roles-postgresql.md)
+- [ ] Définir la durée de conservation, la purge contrôlée et les opérations de rectification.
+
+L'export ADR 054 reste la lecture des encaissements, échéances et remboursements enregistrés. Le journal décrit les opérations effectuées après sa mise en service. Les opérations historiques inconnues et le rapprochement bancaire restent en dehors de cette preuve.
+
+### US-F.8 — Reprendre les avis financiers après une panne
+
+- [x] Enregistrer l’avis dans l’application et la demande d’e-mail avec l’émission, le règlement ou la relance.
+- [x] Réessayer la transmission en arrière-plan et relire les préférences et l’état de la facture avant envoi.
+- [x] Effacer les demandes lors de l’anonymisation et purger les demandes trop anciennes.
+- [ ] Exercer l’envoi et le suivi de livraison sur un compte de recette du fournisseur.
+- [ ] Étendre la reprise aux autres producteurs, notamment les avis de réservation et la récupération de compte.
+
+[ADR 068](adr/068-avis-financiers-durables.md)
 
 Chaque US référence ses tests dans `docs/cahier-de-tests.md` (ID `T-x.y`) ; les résultats
 sont consignés en préprod dans `docs/cahier-de-recette.md` (Phase 6).
 
 ## Avancement Phase 6
+
+Cette liste conserve les travaux et observations historiques. Ses contrôles distants du 23/09/2026 ne valident pas la révision actuelle ; les preuves courantes sont celles du cahier de tests. L'ADR 057 corrige la propagation des erreurs de comptage et exerce réellement la restauration locale de données/fichiers synthétiques. Elle ne valide pas encore une reprise applicative distante.
+
+- [x] Empreintes de la paire base/fichiers vérifiées avant rejeu ; extraction privée sans liens/traversée ; tables et migrations contrôlées ; erreurs de comptage et de nettoyage bloquantes ; exercice réel local avec données, schéma et fichiers comparés (ADR 057).
+- [x] Deux sauvegardes simultanées sans écrasement, publication par manifeste après contrôles partagés, nettoyage limité à l'essai, rétention après réussite et erreurs du producteur/transfert testées ; deux paires réelles restaurées séparément (ADR 058, preuves locales).
+- [x] Maintenance de sauvegarde implémentée : arrêt normal exigé, capture des volumes en lecture seule, refus de propriétaire concurrent, reprise/readiness avant publication et transfert ; 101 tests d'outillage locaux (ADR 060). L'exercice réel et le drain métier ne sont pas déduits de ces mocks.
+- [ ] Exercer la maintenance sur une API complète avec requêtes/tâches en vol, vérifier les fichiers référencés restaurés, mesurer l'indisponibilité et exclure les autres écrivains/déploiements pendant cette fenêtre.
+- [ ] Exercer la récupération après interruption non interceptable et cadrer le nettoyage des seuls verrous et préparations réellement abandonnés.
+- [ ] Exercer copie chiffrée hors site, restauration sur serveur neuf, redémarrage de l'application compatible, bascule et retour arrière ; définir puis mesurer RPO/RTO.
 
 - [x] Socle Playwright Chromium ajouté (`playwright.config.js`, `playwright/e2e/`, 4 parcours métier critiques E2E-1–4 + extension fumée/modules E2E-5–13).
 - [x] Workflow CI enrichi avec build web + job E2E dédié (artefact `playwright-report`).

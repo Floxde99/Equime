@@ -9,9 +9,19 @@ export async function listPublicEvents(_req, res) {
   res.json({ events });
 }
 
+export async function listMyRegistrations(req, res) {
+  const registrations = await eventService.listMyEventRegistrations(req.user.id);
+  res.json({ registrations });
+}
+
 /** @param {import('express').Request} _req @param {import('express').Response} res */
 export async function listAdminEvents(_req, res) {
   const events = await eventService.listAdminEvents();
+  res.json({ events });
+}
+
+export async function listTeachingEvents(req, res) {
+  const events = await eventService.listTeachingEvents(req.user.id);
   res.json({ events });
 }
 
@@ -50,6 +60,7 @@ export async function registerRider(req, res) {
     {
       role: req.user.role,
       force,
+      expectedPriceCents: req.body.expectedPriceCents,
     }
   );
   res.status(201).json({ registration });
@@ -86,4 +97,14 @@ export async function cancelRegistration(req, res) {
     { role: req.user.role }
   );
   res.json({ registration });
+}
+
+export async function recordStageRefund(req, res) {
+  const refund = await eventService.recordStageRefund(
+    req.user.id,
+    req.params.id,
+    req.params.registrationId,
+    req.body
+  );
+  res.json({ refund });
 }

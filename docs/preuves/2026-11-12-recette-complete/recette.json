@@ -1,0 +1,599 @@
+{
+  "source": "Extrait du rapport Playwright original",
+  "originalSha256": "d0248c99c791432013da2378b9adb97bf823e98ee9a7e40aeb58553b9a0323b8",
+  "stats": {
+    "startTime": "2026-11-12T15:43:45.175Z",
+    "duration": 538290.035,
+    "expected": 82,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "projects": {
+    "desktop": 41,
+    "mobile": 41
+  },
+  "fingerprints": {
+    "package-lock.json": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468",
+    "playwright.isolated.config.js": "c057e08d14f04268d11d9410a4df39c0ca834a328ac4436a8f50d17cdce5d16e",
+    "scripts/test-isolated-e2e.mjs": "1eea98fe9e6eace8ccc819b6753d1817aa98a6bfe9864fbabd356d047ce20e7f",
+    "playwright/isolated/booking-session.spec.js": "6e381a4a48da3f6a12fbe379fe152ee74dddce6001b3b51ea7cb4caaea0ead9a",
+    "apps/web/src/features/billing/components/RiderContractsPanel.jsx": "988b68aa0ac37bd915b2efe8a6e86c43f2ff1107e3af5d28158672d9209fc8d9"
+  },
+  "cases": [
+    {
+      "title": "la cavalerie affiche la semaine de Marseille sans cumuler les autres semaines ni le compteur historique",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 8447,
+      "attempts": 1
+    },
+    {
+      "title": "le club renseigne les mêmes plages de travail chaque jour du stage et les retrouve après rechargement",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6916,
+      "attempts": 1
+    },
+    {
+      "title": "la récupération exige une confirmation, révoque les sessions et refuse un lien déjà utilisé",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6034,
+      "attempts": 1
+    },
+    {
+      "title": "une naissance effacée reste inconnue et ne permet pas une déclaration de santé implicite",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4188,
+      "attempts": 1
+    },
+    {
+      "title": "la famille modifie son profil et retrouve ses coordonnées après rechargement",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4971,
+      "attempts": 1
+    },
+    {
+      "title": "la famille retrouve les coordonnées d’émission après une modification de profil",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4024,
+      "attempts": 1
+    },
+    {
+      "title": "la famille supprime son compte avec effacement des cavaliers et révocation sans altérer sa facture",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6173,
+      "attempts": 1
+    },
+    {
+      "title": "le club valide la santé et refuse une licence avec deux décisions journalisées",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 5347,
+      "attempts": 1
+    },
+    {
+      "title": "une adresse oubliée bloque le stage puis une opposition explicite permet sa facture",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 7782,
+      "attempts": 1
+    },
+    {
+      "title": "le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 13822,
+      "attempts": 1
+    },
+    {
+      "title": "le dialogue de remboursement reste utilisable à 320 px et au clavier",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 10589,
+      "attempts": 1
+    },
+    {
+      "title": "réserver puis annoncer une absence actualise le quota et rend la place",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 8133,
+      "attempts": 1
+    },
+    {
+      "title": "une inscription au stage retire le cours en conflit et son annulation rend la proposition",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6051,
+      "attempts": 1
+    },
+    {
+      "title": "déconnexion, autre compte et rechargement isolent les données de famille",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 3938,
+      "attempts": 1
+    },
+    {
+      "title": "une panne temporaire du refresh propose de réessayer sans perdre le cookie de session",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 3255,
+      "attempts": 1
+    },
+    {
+      "title": "publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 16123,
+      "attempts": 1
+    },
+    {
+      "title": "une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6627,
+      "attempts": 1
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club sans ressaisir ses choix",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6177,
+      "attempts": 1
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club après une panne du catalogue",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6897,
+      "attempts": 1
+    },
+    {
+      "title": "les engagements saisonniers débitent une réservation et rendent la séance après absence",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 8609,
+      "attempts": 1
+    },
+    {
+      "title": "les paiements partiels conservent les droits et les engagements sont consultables par le club",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6697,
+      "attempts": 1
+    },
+    {
+      "title": "le bénévolat conserve l’inscription personnelle et libère la place après désinscription",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 3484,
+      "attempts": 1
+    },
+    {
+      "title": "le bénévolat conserve la visibilité personnelle après un changement de compte",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 3879,
+      "attempts": 1
+    },
+    {
+      "title": "le bénévolat refuse la suppression admin d’une mission occupée et permet de fermer le dialogue",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 3809,
+      "attempts": 1
+    },
+    {
+      "title": "la vitrine affiche les forfaits publiés et l’admin crée une facture ponctuelle explicite",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 8472,
+      "attempts": 1
+    },
+    {
+      "title": "le planning refuse un moniteur occupé, conserve la saisie et accepte le créneau suivant",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4432,
+      "attempts": 1
+    },
+    {
+      "title": "la cavalerie affiche la semaine de Marseille sans cumuler les autres semaines ni le compteur historique",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5197,
+      "attempts": 1
+    },
+    {
+      "title": "le club renseigne les mêmes plages de travail chaque jour du stage et les retrouve après rechargement",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5498,
+      "attempts": 1
+    },
+    {
+      "title": "la récupération exige une confirmation, révoque les sessions et refuse un lien déjà utilisé",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5012,
+      "attempts": 1
+    },
+    {
+      "title": "une naissance effacée reste inconnue et ne permet pas une déclaration de santé implicite",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4167,
+      "attempts": 1
+    },
+    {
+      "title": "la famille modifie son profil et retrouve ses coordonnées après rechargement",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5817,
+      "attempts": 1
+    },
+    {
+      "title": "la famille retrouve les coordonnées d’émission après une modification de profil",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 3606,
+      "attempts": 1
+    },
+    {
+      "title": "la famille supprime son compte avec effacement des cavaliers et révocation sans altérer sa facture",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5677,
+      "attempts": 1
+    },
+    {
+      "title": "le club valide la santé et refuse une licence avec deux décisions journalisées",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4234,
+      "attempts": 1
+    },
+    {
+      "title": "une adresse oubliée bloque le stage puis une opposition explicite permet sa facture",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 7192,
+      "attempts": 1
+    },
+    {
+      "title": "le stage conserve son inscription et applique l’annulation impayée ou le remboursement manuel",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 12134,
+      "attempts": 1
+    },
+    {
+      "title": "le dialogue de remboursement reste utilisable à 320 px et au clavier",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 6941,
+      "attempts": 1
+    },
+    {
+      "title": "réserver puis annoncer une absence actualise le quota et rend la place",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5702,
+      "attempts": 1
+    },
+    {
+      "title": "une inscription au stage retire le cours en conflit et son annulation rend la proposition",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 6043,
+      "attempts": 1
+    },
+    {
+      "title": "déconnexion, autre compte et rechargement isolent les données de famille",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4342,
+      "attempts": 1
+    },
+    {
+      "title": "une panne temporaire du refresh propose de réessayer sans perdre le cookie de session",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 3210,
+      "attempts": 1
+    },
+    {
+      "title": "publier, reprendre et republier le calendrier conserve les tarifs et dates",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 14019,
+      "attempts": 1
+    },
+    {
+      "title": "une famille souscrit pour deux cavaliers et conserve sa facture après rechargement",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5359,
+      "attempts": 1
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club sans ressaisir ses choix",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4827,
+      "attempts": 1
+    },
+    {
+      "title": "la famille recalcule un devis modifié par le club après une panne du catalogue",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 6349,
+      "attempts": 1
+    },
+    {
+      "title": "les engagements saisonniers débitent une réservation et rendent la séance après absence",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 7149,
+      "attempts": 1
+    },
+    {
+      "title": "les paiements partiels conservent les droits et les engagements sont consultables par le club",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5899,
+      "attempts": 1
+    },
+    {
+      "title": "le bénévolat conserve l’inscription personnelle et libère la place après désinscription",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 3629,
+      "attempts": 1
+    },
+    {
+      "title": "le bénévolat conserve la visibilité personnelle après un changement de compte",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4082,
+      "attempts": 1
+    },
+    {
+      "title": "le bénévolat refuse la suppression admin d’une mission occupée et permet de fermer le dialogue",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 2878,
+      "attempts": 1
+    },
+    {
+      "title": "la vitrine affiche les forfaits publiés et l’admin crée une facture ponctuelle explicite",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 10201,
+      "attempts": 1
+    },
+    {
+      "title": "le planning refuse un moniteur occupé, conserve la saisie et accepte le créneau suivant",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4564,
+      "attempts": 1
+    },
+    {
+      "title": "le planning refuse un cours ponctuel fermé, conserve la saisie et accepte le jour de reprise",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4912,
+      "attempts": 1
+    },
+    {
+      "title": "le planning refuse un cours ponctuel fermé, conserve la saisie et accepte le jour de reprise",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5599,
+      "attempts": 1
+    },
+    {
+      "title": "le formulaire génère une série à la même heure locale après le changement d’heure",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4276,
+      "attempts": 1
+    },
+    {
+      "title": "le formulaire génère une série à la même heure locale après le changement d’heure",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5020,
+      "attempts": 1
+    },
+    {
+      "title": "le club consulte les auteurs et effets des vérifications sans confondre répétition et encaissement",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 5241,
+      "attempts": 1
+    },
+    {
+      "title": "le club retrouve une tentative et conserve sa référence lorsque Stripe n’est pas configuré",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 8663,
+      "attempts": 1
+    },
+    {
+      "title": "le club consulte les auteurs et effets des vérifications sans confondre répétition et encaissement",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5237,
+      "attempts": 1
+    },
+    {
+      "title": "le club retrouve une tentative et conserve sa référence lorsque Stripe n’est pas configuré",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 7399,
+      "attempts": 1
+    },
+    {
+      "title": "la famille attend l’organisation du stage puis peut s’inscrire après sa réparation par le club",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 11312,
+      "attempts": 1
+    },
+    {
+      "title": "la famille attend l’organisation du stage puis peut s’inscrire après sa réparation par le club",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 10496,
+      "attempts": 1
+    },
+    {
+      "title": "le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 8136,
+      "attempts": 1
+    },
+    {
+      "title": "le stage refuse une ressource occupée puis son moniteur reçoit et consulte l’alerte de monture",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 8475,
+      "attempts": 1
+    },
+    {
+      "title": "exporter une échéance actuelle et un remboursement ancien par mouvement conserve les comptes",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 5306,
+      "attempts": 1
+    },
+    {
+      "title": "exporter une échéance actuelle et un remboursement ancien par mouvement conserve les comptes",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4139,
+      "attempts": 1
+    },
+    {
+      "title": "la fiche signale les erreurs photo, conserve le portrait, permet de reprendre et protège le suivi du cheval",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6629,
+      "attempts": 1
+    },
+    {
+      "title": "la fiche signale les erreurs photo, conserve le portrait, permet de reprendre et protège le suivi du cheval",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 5192,
+      "attempts": 1
+    },
+    {
+      "title": "la mise au repos remplace automatiquement la monture du cours futur sans désinscrire le cavalier",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4655,
+      "attempts": 1
+    },
+    {
+      "title": "sans monture disponible la cloche conserve une alerte lisible et les inscriptions du cours",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 4580,
+      "attempts": 1
+    },
+    {
+      "title": "la mise au repos remplace automatiquement la monture du cours futur sans désinscrire le cavalier",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4170,
+      "attempts": 1
+    },
+    {
+      "title": "sans monture disponible la cloche conserve une alerte lisible et les inscriptions du cours",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 4016,
+      "attempts": 1
+    },
+    {
+      "title": "suspendre un moniteur signale ses séances et permet un remplacement sans altérer les inscrits",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 6150,
+      "attempts": 1
+    },
+    {
+      "title": "suspendre un moniteur signale ses séances et permet un remplacement sans altérer les inscrits",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 6239,
+      "attempts": 1
+    },
+    {
+      "title": "la vitrine distingue le chargement d’un calendrier vide sans événement fictif",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 1781,
+      "attempts": 1
+    },
+    {
+      "title": "une erreur du catalogue permet de réessayer et affiche ensuite le véritable événement au jour du club",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 2994,
+      "attempts": 1
+    },
+    {
+      "title": "la vitrine distingue le chargement d’un calendrier vide sans événement fictif",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 1717,
+      "attempts": 1
+    },
+    {
+      "title": "une erreur du catalogue permet de réessayer et affiche ensuite le véritable événement au jour du club",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 2976,
+      "attempts": 1
+    },
+    {
+      "title": "le visiteur à UTC+14 voit les mêmes bornes de saison que le club",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 1725,
+      "attempts": 1
+    },
+    {
+      "title": "le visiteur à UTC+14 voit les mêmes bornes de saison que le club",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 1619,
+      "attempts": 1
+    },
+    {
+      "title": "corriger le niveau conserve séance, monture et facture et signale les incompatibilités au club",
+      "project": "desktop",
+      "status": "passed",
+      "durationMilliseconds": 7429,
+      "attempts": 1
+    },
+    {
+      "title": "corriger le niveau conserve séance, monture et facture et signale les incompatibilités au club",
+      "project": "mobile",
+      "status": "passed",
+      "durationMilliseconds": 7327,
+      "attempts": 1
+    }
+  ]
+}

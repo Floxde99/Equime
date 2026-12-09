@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/card.jsx';
 import { HorsePortrait } from '@/components/ui/horse-portrait.jsx';
 import { Skeleton } from '@/components/ui/skeleton.jsx';
 import { fetchClientInvoices } from '@/features/billing/api.js';
+import { RiderSessionBalances } from '@/features/billing/components/RiderSessionBalances.jsx';
 import { UpcomingEnrollments } from '@/features/client/components/UpcomingEnrollments.jsx';
 import { fetchHorses, fetchRiderAffinities, fetchRiders } from '@/features/riders/api.js';
 import { useAuthStore } from '@/stores/authStore.js';
@@ -13,7 +14,6 @@ import { useAuthStore } from '@/stores/authStore.js';
 /** Tableau de bord famille — bento Stitch (`tableau_de_bord_client`). */
 export function ClientDashboardPage() {
   const user = useAuthStore((s) => s.user);
-  const quota = user?.sessionQuota ?? 0;
 
   const { data: horses = [], isPending: horsesPending } = useQuery({
     queryKey: ['horses'],
@@ -70,10 +70,9 @@ export function ClientDashboardPage() {
         <section className="col-span-12 flex flex-col justify-between rounded-xl bg-primary p-8 text-primary-fg lg:col-span-4">
           <div>
             <p className="font-sans text-xs font-semibold uppercase tracking-wide text-primary-fg/70">
-              Abonnement famille
+              Séances par cavalier
             </p>
-            <p className="mt-4 font-display text-6xl leading-none">{quota}</p>
-            <p className="mt-2 font-sans text-sm text-primary-fg/80">séances restantes</p>
+            <RiderSessionBalances inverse />
           </div>
           <Link
             to="/app/planning"

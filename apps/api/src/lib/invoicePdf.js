@@ -3,8 +3,10 @@
  * Génération du PDF de facture (PDFKit, A4).
  * Le helper est pur : pas d’accès Prisma ni `req`/`res`.
  */
-import { INVOICE_STATUS_LABELS } from '@equime/shared';
+import { INVOICE_STATUS_LABELS, invoiceParties } from '@equime/shared';
 import PDFDocument from 'pdfkit';
+
+import { formatVatRate } from './vat.js';
 
 const PAGE_WIDTH = 595.28;
 const MARGIN = 48;
@@ -46,7 +48,11 @@ export function invoicePdfFilename(number) {
 }
 
 /**
- * @typedef {{ name?: string, address?: string, phone?: string, email?: string }} ClubIssuer
+ * @typedef {{
+ *   name?: string, legalForm?: string, registration?: string, vatNumber?: string,
+ *   vatExemptionMention?: string, address?: string, phone?: string, email?: string,
+ *   demo?: boolean,
+ * }} ClubIssuer
  * @typedef {{
  *   number: string,
  *   status: string,
@@ -54,10 +60,56 @@ export function invoicePdfFilename(number) {
  *   dueAt?: Date | string | null,
  *   paidAt?: Date | string | null,
  *   totalCents: number,
- *   family?: { user?: { firstName?: string, lastName?: string, email?: string } },
+ *   vatRateBp?: number,
+ *   vatCents?: number,
+ *   billingIdentity?: unknown,
+ *   family?: { user?: { firstName?: string, lastName?: string, email?: string, address?: string | null } },
  *   items?: Array<{ label: string, quantity: number, unitCents: number, totalCents: number }>,
  * }} InvoicePdfInput
  */
+
+/**
+ * Lignes d'identification de l'émetteur (mentions obligatoires : forme,
+ * immatriculation, n° de TVA). Pur : testable sans générer de PDF.
+ * @param {ClubIssuer} issuer
+ * @returns {string[]}
+ */
+export function issuerLegalLines(issuer) {
+  return [
+    issuer.legalForm,
+    issuer.address,
+    issuer.registration,
+    issuer.vatNumber ? `N° TVA : ${issuer.vatNumber}` : null,
+    issuer.phone,
+    issuer.email,
+  ].filter(Boolean);
+}
+
+/**
+ * Totaux imprimés : HT, TVA et TTC pour un club assujetti ; sinon un total
+ * unique et la mention d'exonération (ex. article 293 B du CGI).
+ * @param {InvoicePdfInput} invoice
+ * @param {ClubIssuer} issuer
+ * @returns {{ rows: Array<[string, string]>, mention: string | null }}
+ */
+export function invoiceTaxSummary(invoice, issuer) {
+  const rate = invoice.vatRateBp ?? 0;
+  if (rate <= 0) {
+    return {
+      rows: [['Total', formatCents(invoice.totalCents)]],
+      mention: issuer.vatExemptionMention ?? null,
+    };
+  }
+  const vat = invoice.vatCents ?? 0;
+  return {
+    rows: [
+      ['Total HT', formatCents(invoice.totalCents - vat)],
+      [`TVA ${formatVatRate(rate)}`, formatCents(vat)],
+      ['Total TTC', formatCents(invoice.totalCents)],
+    ],
+    mention: null,
+  };
+}
 
 /**
  * Construit un PDF A4 pour une facture Equime.
@@ -67,6 +119,8 @@ export function invoicePdfFilename(number) {
  * @returns {Promise<Buffer>}
  */
 export function buildInvoicePdf(invoice, issuer = {}) {
+  const parties = invoiceParties(invoice, issuer);
+  issuer = parties.issuer;
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: MARGIN, compress: true });
     /** @type {Buffer[]} */
@@ -77,7 +131,7 @@ export function buildInvoicePdf(invoice, issuer = {}) {
 
     const clubName = issuer.name?.trim() || 'Equime';
     const statusLabel = INVOICE_STATUS_LABELS[invoice.status] ?? invoice.status;
-    const user = invoice.family?.user;
+    const user = parties.recipient;
     const clientName = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Client';
     const items = invoice.items ?? [];
 
@@ -111,15 +165,16 @@ export function buildInvoicePdf(invoice, issuer = {}) {
       .font('Helvetica-Bold')
       .fontSize(11)
       .text(clubName, MARGIN, y + 12);
-    const issuerLines = [issuer.address, issuer.phone, issuer.email].filter(Boolean);
+    const issuerLines = issuerLegalLines(issuer);
     doc
       .font('Helvetica')
-      .fontSize(9)
+      .fontSize(8.5)
       .fillColor(INK)
       .text(issuerLines.join('\n') || 'Centre équestre', MARGIN, y + 28, {
-        width: 240,
-        lineGap: 2,
+        width: 250,
+        lineGap: 1.5,
       });
+    const issuerBottom = doc.y;
 
     doc.fillColor(MUTED).fontSize(8).text('DESTINATAIRE', 320, y);
     doc
@@ -127,14 +182,28 @@ export function buildInvoicePdf(invoice, issuer = {}) {
       .font('Helvetica-Bold')
       .fontSize(11)
       .text(clientName, 320, y + 12, { width: 227 });
-    if (user?.email) {
+    const recipientLines = [
+      user?.billingAddressOpposed ? 'Adresse omise à la demande du client' : user?.address,
+      user?.email,
+    ].filter(Boolean);
+    if (recipientLines.length > 0) {
       doc
         .font('Helvetica')
         .fontSize(9)
-        .text(user.email, 320, y + 28, { width: 227 });
+        .text(recipientLines.join('\n'), 320, y + 28, { width: 227, lineGap: 1.5 });
     }
 
-    y = 186;
+    y = Math.max(186, issuerBottom + 12, doc.y + 12);
+    if (parties.warning) {
+      doc
+        .fillColor(MUTED)
+        .font('Helvetica')
+        .fontSize(8)
+        .text(parties.warning, MARGIN, y, {
+          width: PAGE_WIDTH - MARGIN * 2,
+        });
+      y = doc.y + 12;
+    }
     doc.rect(MARGIN, y, PAGE_WIDTH - MARGIN * 2, 52).fill(PAPER);
     const meta = [
       ['Statut', statusLabel],
@@ -156,7 +225,20 @@ export function buildInvoicePdf(invoice, issuer = {}) {
         .text(value, x, y + 24, { width: 110 });
     });
 
-    y = 258;
+    y += 72;
+    if (invoice.refund) {
+      doc
+        .fillColor(INK)
+        .font('Helvetica')
+        .fontSize(9)
+        .text(
+          `Remboursement manuel enregistré : ${(invoice.refund.amountCents / 100).toFixed(2)} EUR, le ${formatDate(invoice.refund.occurredOn)}. Référence : ${invoice.refund.reference}`,
+          MARGIN,
+          y,
+          { width: PAGE_WIDTH - MARGIN * 2 }
+        );
+      y = doc.y + 18;
+    }
     const colLabel = MARGIN;
     const colQty = 330;
     const colUnit = 400;
@@ -199,16 +281,33 @@ export function buildInvoicePdf(invoice, issuer = {}) {
     }
 
     y += 12;
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(FOREST);
-    doc.text('Total TTC', colUnit, y, { width: 70, align: 'right' });
-    doc.text(formatCents(invoice.totalCents), colTotal, y, { width: 70, align: 'right' });
+    const summary = invoiceTaxSummary(invoice, issuer);
+    summary.rows.forEach(([label, value], index) => {
+      const last = index === summary.rows.length - 1;
+      doc
+        .font(last ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(last ? 11 : 9)
+        .fillColor(last ? FOREST : INK);
+      doc.text(label, colUnit - 50, y, { width: 120, align: 'right' });
+      doc.text(value, colTotal, y, { width: 70, align: 'right' });
+      y += last ? 18 : 14;
+    });
+    if (summary.mention) {
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .fillColor(MUTED)
+        .text(summary.mention, MARGIN, y + 6, { width: tableWidth, align: 'right' });
+    }
 
     doc
       .font('Helvetica')
       .fontSize(8)
       .fillColor(MUTED)
       .text(
-        'Document généré par Equime. Paiement simulé en recette (aucun prélèvement bancaire).',
+        issuer.demo
+          ? 'Document généré par Equime. Instance de démonstration : aucun encaissement réel.'
+          : 'Document généré par Equime.',
         MARGIN,
         780,
         { width: tableWidth, align: 'center' }

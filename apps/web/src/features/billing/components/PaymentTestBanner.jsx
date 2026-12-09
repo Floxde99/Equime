@@ -1,7 +1,7 @@
 /**
  * Bandeau discret lorsque Stripe tourne en clés test (préprod / prod avant go-live).
  *
- * @param {{ provider?: 'stripe' | 'simulated' | null, mode?: 'test' | 'live' | null }} props
+ * @param {{ provider?: import('../paymentMode.js').PaymentConfig['provider'] | null, mode?: 'test' | 'live' | null }} props
  */
 export function PaymentTestBanner({ provider, mode }) {
   if (provider !== 'stripe' || mode !== 'test') return null;

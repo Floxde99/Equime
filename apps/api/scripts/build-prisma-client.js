@@ -12,6 +12,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readdir, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -20,12 +21,15 @@ import { build } from 'esbuild';
 
 const generatedDir = fileURLToPath(new URL('../generated/prisma', import.meta.url));
 const apiDir = fileURLToPath(new URL('..', import.meta.url));
+// Résoudre la CLI installée avant de toucher au client précédent. Aucun npx,
+// téléchargement implicite ou shell intermédiaire n'est nécessaire.
+const prismaCli = createRequire(import.meta.url).resolve('prisma/build/index.js');
 
 // Nettoyage préalable : Prisma refuse de générer dans un dossier non vide
 // qui contient les .js d'une génération précédente.
 await rm(generatedDir, { recursive: true, force: true });
 
-execFileSync('npx', ['prisma', 'generate'], { cwd: apiDir, stdio: 'inherit', shell: true });
+execFileSync(process.execPath, [prismaCli, 'generate'], { cwd: apiDir, stdio: 'inherit' });
 
 /**
  * Liste récursivement les fichiers .ts d'un dossier.

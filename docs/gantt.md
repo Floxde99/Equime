@@ -1,5 +1,7 @@
 # Gantt prévisionnel — Phases 2 → 7
 
+> Rectification du 16 octobre 2026 : ce planning est une projection historique, pas le temps réellement passé par le candidat. Le contexte confirmé est une formation à l'école RI7 du 02/02/2026 au 18/12/2026, avec travail individuel. Les dates du diagramme ne sont pas automatiquement celles de ses réalisations. La production de la révision actuelle et les livrables finaux CDA ne sont pas attestés par ce planning.
+>
 > Livrable Phase 1. Planification indicative par sprints hebdomadaires à partir du 13 juillet 2026,
 > ajustée en fin de chaque phase (vélocité constatée). Le passage d'une phase à la suivante est
 > conditionné au GO explicite après recette de la phase.
@@ -54,8 +56,8 @@ gantt
 | Fin S3 | Un client inscrit un cavalier à un cours récurrent visible au planning |
 | Fin S4 | Attribution automatique + facture payée de bout en bout ; couverture ≥ 70 % maintenue |
 | Fin S5 | Les 8 types de notification partent selon les préférences |
-| Fin S6 | Cahier de recette exécuté (CI + smoke préprod/prod), prod déployée avec approbation — **atteint 2026-09-23** |
-| Fin S7 | Dossier livrable au jury — **atteint** (traçabilité, soutenance, questions, cahiers alignés) |
+| Fin S6 | Recettes locales datées dans le cahier de tests ; CI distante, smoke et déploiement de la révision actuelle à prouver. L'ancien jalon du 23/09/2026 ne valide pas les modifications suivantes. |
+| Fin S7 | Le [dossier de projet de formation](dossier-projet-formation.md) et le diaporama de 18 diapositives existent en version de travail. Le PDF compte 40 pages de contenu principal. La relecture personnelle, la démonstration, les pièces de conception d’origine et le dossier professionnel restent à finaliser. Jalon non atteint. |
 
 ## Risques planifiés
 

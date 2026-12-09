@@ -16,6 +16,7 @@ import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createApp } from '../app.js';
+import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
 
 const app = createApp();
@@ -50,6 +51,17 @@ const ROUTES_PUBLIQUES = [
 ];
 
 describe("Surface d'authentification", () => {
+  it('la readiness reste publique et ne révèle que la disponibilité des dépendances', async () => {
+    const res = await request(app).get('/health/ready');
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual([
+      'draining',
+      'postgres',
+      'redis',
+      'status',
+      'timestamp',
+    ]);
+  });
   describe.each(ROUTES_PROTEGEES)('GET %s', (path, controleur) => {
     it(`refuse l'accès sans jeton (${controleur})`, async () => {
       const res = await request(app).get(path);
@@ -88,6 +100,7 @@ describe("Surface d'authentification", () => {
   });
 });
 
-afterAll(() => {
+afterAll(async () => {
   redis.disconnect();
+  await prisma.$disconnect();
 });

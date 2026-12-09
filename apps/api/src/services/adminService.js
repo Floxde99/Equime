@@ -2,14 +2,18 @@
 /**
  * Service administration — KPIs dashboard, gestion des membres (US-9.1, US-9.2).
  */
+import { parisMonthRange } from '../lib/parisCalendar.js';
 import { prisma } from '../lib/prisma.js';
 
+import { ACTIVE_COURSE_ENROLLMENT } from './courseBooking.js';
+import { listHorses } from './horseService.js';
 const MEMBER_SELECT = {
   id: true,
   email: true,
   firstName: true,
   lastName: true,
   phone: true,
+  address: true,
   role: true,
   banned: true,
   bannedAt: true,
@@ -19,6 +23,7 @@ const MEMBER_SELECT = {
     select: {
       id: true,
       sessionQuota: true,
+      riders: { select: { id: true, firstName: true, lastName: true } },
       subscriptionPlanId: true,
       subscriptionPlan: { select: { id: true, name: true, sessionsPerWeek: true } },
     },
@@ -39,28 +44,47 @@ const MEMBER_SELECT = {
 export async function getDashboardKpis() {
   const now = new Date();
   const weekAhead = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const month = parisMonthRange(now);
+  const startOfMonth = month.startInstant;
 
-  const [upcomingCourses, revenueAgg, horses, pendingDocumentsCount] = await Promise.all([
+  const [
+    upcomingCourses,
+    revenueAgg,
+    installmentsAgg,
+    paidInvoicesCount,
+    horses,
+    pendingDocumentsCount,
+    refundsAgg,
+  ] = await Promise.all([
     prisma.course.findMany({
       where: {
         startAt: { gte: now, lte: weekAhead },
         status: { in: ['scheduled', 'ongoing'] },
       },
-      include: { _count: { select: { enrollments: true } } },
+      include: { _count: { select: { enrollments: { where: ACTIVE_COURSE_ENROLLMENT } } } },
     }),
     prisma.invoice.aggregate({
-      where: { status: 'paid', paidAt: { gte: startOfMonth } },
+      where: {
+        status: 'paid',
+        paidAt: { gte: startOfMonth, lte: now },
+        installments: { none: {} },
+      },
       _sum: { totalCents: true },
-      _count: true,
     }),
-    prisma.horse.findMany({
-      select: { weeklyLoadHours: true, alertThresholdHours: true },
+    prisma.invoiceInstallment.aggregate({
+      where: { paidAt: { gte: startOfMonth, lte: now } },
+      _sum: { amountCents: true },
     }),
+    prisma.invoice.count({ where: { status: 'paid', paidAt: { gte: startOfMonth, lte: now } } }),
+    listHorses(now),
     prisma.rider.count({
       where: {
         OR: [{ medicalCertificateStatus: 'pending' }, { licenseStatus: 'pending' }],
       },
+    }),
+    prisma.invoiceRefund.aggregate({
+      where: { occurredOn: { gte: month.firstDay, lte: month.today } },
+      _sum: { amountCents: true },
     }),
   ]);
 
@@ -79,8 +103,13 @@ export async function getDashboardKpis() {
   return {
     courseOccupancyPercent,
     upcomingCoursesCount: upcomingCourses.length,
-    revenueCents: revenueAgg._sum.totalCents ?? 0,
-    paidInvoicesCount: revenueAgg._count,
+    grossRevenueCents: (revenueAgg._sum.totalCents ?? 0) + (installmentsAgg._sum.amountCents ?? 0),
+    refundedCents: refundsAgg._sum.amountCents ?? 0,
+    revenueCents:
+      (revenueAgg._sum.totalCents ?? 0) +
+      (installmentsAgg._sum.amountCents ?? 0) -
+      (refundsAgg._sum.amountCents ?? 0),
+    paidInvoicesCount,
     horsesInLoadAlert,
     pendingDocumentsCount,
   };
@@ -116,10 +145,11 @@ export async function listInstructors() {
 /**
  * Enregistre une action sensible admin (RGPD — traçabilité certificats médicaux).
  *
- * @param {{ adminId: string, action: 'medical_document_viewed' | 'medical_document_reviewed', riderId: string, details?: string }} input
+ * @param {{ adminId: string, action: 'medical_document_reviewed' | 'license_document_reviewed' | 'license_uploaded_by_admin', riderId: string, details?: string }} input
+ * @param {any} [db] Transaction de la décision ; Prisma par défaut pour les autres appels.
  */
-export async function logAdminAudit(input) {
-  await prisma.adminAuditLog.create({
+export async function logAdminAudit(input, db = prisma) {
+  await db.adminAuditLog.create({
     data: {
       adminId: input.adminId,
       action: input.action,

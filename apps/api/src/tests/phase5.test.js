@@ -2,6 +2,7 @@
  * Tests d'intégration — Phase 5 : notifications, événements, incidents,
  * bénévolat et messagerie.
  */
+import { NOTIFICATION_TYPE_VALUES } from '@equime/shared';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,18 +11,32 @@ import * as mailer from '../lib/mailer.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
 import { createSentInvoiceForEventRegistration } from '../services/billingService.js';
+import * as billingService from '../services/billingService.js';
+import { getHorse } from '../services/horseService.js';
+import { lockPaymentTarget, settlePaymentTarget } from '../services/installmentService.js';
 
 import {
   accessTokenFor,
   authHeader,
   createUser,
+  createHorseWorkFixture,
+  createBookingContract,
+  nextSchoolCourseStart,
   familyIdOf,
   resetAuthTables,
   resetCoreTables,
   resetRateLimits,
+  createEventFixture,
 } from './coreHelpers.js';
 
 const app = createApp();
+
+/** Fixtures à venir : ces tests ne doivent pas expirer à une date civile fixe. */
+function futureEventDates(durationHours) {
+  const startAt = new Date(Date.now() + 7 * 86400000);
+  startAt.setUTCHours(7, 0, 0, 0);
+  return { startAt, endAt: new Date(startAt.getTime() + durationHours * 3600000) };
+}
 
 let admin;
 let instructor;
@@ -48,8 +63,8 @@ async function resetPhase5Tables() {
   await prisma.invoiceItem.deleteMany();
   await prisma.invoice.deleteMany();
   await prisma.discountRule.deleteMany();
-  await prisma.subscriptionPlan.deleteMany();
   await resetCoreTables();
+  await prisma.subscriptionPlan.deleteMany();
 }
 
 beforeEach(async () => {
@@ -115,6 +130,346 @@ async function createClientRider(overrides = {}) {
   });
 }
 
+describe('Cycle de vie des stages et factures', () => {
+  it('annule l’inscription payante et la facture quand les coordonnées manquent', async () => {
+    await prisma.user.update({ where: { id: client.id }, data: { address: null } });
+    const rider = await createClientRider();
+    const event = await createEventFixture({
+      data: {
+        title: 'Stage facturation fictif',
+        type: 'stage',
+        ...futureEventDates(8),
+        capacity: 8,
+        priceCents: 4500,
+      },
+    });
+    const result = await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id });
+    expect(result.status).toBe(400);
+    expect(await prisma.eventRegistration.count()).toBe(0);
+    expect(await prisma.invoice.count()).toBe(0);
+  });
+  const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
+  function refund(event, registration, body = {}, token = adminToken) {
+    return request(app)
+      .post(`/api/v1/events/${event.id}/registrations/${registration.id}/refund`)
+      .set(authHeader(token))
+      .send({ reference: 'Virement test', occurredOn: today(), confirmed: true, ...body });
+  }
+  async function paidCancelledStage(paidAt = new Date()) {
+    const result = await stage();
+    const item = await prisma.invoiceItem.findUniqueOrThrow({
+      where: { eventRegistrationId: result.registration.id },
+    });
+    await prisma.invoice.update({
+      where: { id: item.invoiceId },
+      data: {
+        status: 'paid',
+        paidAt,
+        stripeCheckoutSessionId: 'cs_refund_test',
+        stripePaymentIntentId: 'pi_refund_test',
+      },
+    });
+    await cancel(result.event, result.registration);
+    return { ...result, invoiceId: item.invoiceId };
+  }
+
+  it('consigne un remboursement intégral une seule fois et autorise ensuite une nouvelle facture', async () => {
+    const { event, registration, rider, invoiceId } = await paidCancelledStage();
+    const results = await Promise.all([refund(event, registration), refund(event, registration)]);
+    expect(results.map((res) => res.status)).toEqual([200, 200]);
+    expect(results[0].body.refund.id).toBe(results[1].body.refund.id);
+    const recorded = await prisma.invoiceRefund.findUniqueOrThrow({ where: { invoiceId } });
+    expect(recorded.amountCents).toBe(4500);
+    expect(recorded.recordedById).toBe(admin.id);
+    expect(await prisma.invoiceRefund.count()).toBe(1);
+    expect((await refund(event, registration, { reference: 'Autre référence' })).status).toBe(409);
+    const original = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    expect(original.status).toBe('paid');
+    expect(original.stripePaymentIntentId).toBe('pi_refund_test');
+    const journal = await prisma.financialEvent.findMany({
+      where: { invoiceId },
+      orderBy: { sequence: 'asc' },
+    });
+    expect(journal.map((entry) => entry.kind)).toEqual([
+      'issued',
+      'stage_cancelled',
+      'refund_recorded',
+    ]);
+    expect(journal[1]).toMatchObject({
+      amountCents: null,
+      after: { invoice: { status: 'paid' }, registration: { status: 'cancelled' } },
+    });
+    expect(journal[2]).toMatchObject({
+      actorId: admin.id,
+      amountCents: 4500,
+      after: {
+        refund: { id: recorded.id, occurredOn: recorded.occurredOn.toISOString().slice(0, 10) },
+      },
+    });
+    const kpis = await request(app).get('/api/v1/admin/dashboard-kpis').set(authHeader(adminToken));
+    expect(kpis.body.kpis).toMatchObject({
+      grossRevenueCents: 4500,
+      refundedCents: 4500,
+      revenueCents: 0,
+    });
+    const res = await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id });
+    expect(res.status).toBe(201);
+    const invoices = await prisma.invoice.findMany({
+      where: { familyId: clientFamilyId },
+      include: { refund: true },
+    });
+    expect(invoices).toHaveLength(2);
+    expect(invoices.find((row) => row.id === invoiceId).refund.id).toBe(recorded.id);
+    expect(invoices.filter((row) => row.status === 'sent')).toHaveLength(1);
+  });
+
+  it('rattache le remboursement à son mois réel même si le paiement appartient au mois précédent', async () => {
+    const { event, registration } = await paidCancelledStage(new Date(Date.now() - 40 * 86400000));
+    expect((await refund(event, registration)).status).toBe(200);
+    const kpis = await request(app).get('/api/v1/admin/dashboard-kpis').set(authHeader(adminToken));
+    expect(kpis.body.kpis).toMatchObject({
+      grossRevenueCents: 0,
+      refundedCents: 4500,
+      revenueCents: -4500,
+    });
+  });
+
+  it('réserve la consignation à l’admin et exige une confirmation, une référence et une date cohérente', async () => {
+    const { event, registration } = await paidCancelledStage();
+    expect((await refund(event, registration, {}, clientToken)).status).toBe(403);
+    expect((await refund(event, registration, {}, instructorToken)).status).toBe(403);
+    for (const body of [
+      { confirmed: false },
+      { reference: ' ' },
+      { occurredOn: '2026-02-30' },
+      { occurredOn: '2099-01-01' },
+      { occurredOn: '2000-01-01' },
+    ]) {
+      expect((await refund(event, registration, body)).status).toBe(400);
+    }
+    expect(await prisma.invoiceRefund.count()).toBe(0);
+  });
+
+  it('refuse une facture impayée ou une inscription active et garde le blocage avant régularisation', async () => {
+    const { event, registration, rider } = await stage();
+    expect((await refund(event, registration)).status).toBe(409);
+    await cancel(event, registration);
+    expect((await refund(event, registration)).status).toBe(409);
+    const item = await prisma.invoiceItem.findUniqueOrThrow({
+      where: { eventRegistrationId: registration.id },
+    });
+    await prisma.invoice.update({
+      where: { id: item.invoiceId },
+      data: { status: 'paid', paidAt: new Date() },
+    });
+    const res = await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id });
+    expect(res.status).toBe(409);
+    expect(await prisma.invoiceRefund.count()).toBe(0);
+  });
+  it('ne divulgue que les inscriptions de la famille connectée', async () => {
+    const { registration } = await stage();
+    const mine = await request(app).get('/api/v1/events/mine').set(authHeader(clientToken));
+    expect(mine.status).toBe(200);
+    expect(mine.body.registrations.map((row) => row.id)).toEqual([registration.id]);
+    const other = await request(app).get('/api/v1/events/mine').set(authHeader(otherClientToken));
+    expect(other.body.registrations).toEqual([]);
+    expect((await request(app).get('/api/v1/events/mine')).status).toBe(401);
+  });
+
+  it('refuse un tarif devenu différent de celui affiché sans inscrire ni facturer', async () => {
+    const { event, registration, rider } = await stage();
+    await cancel(event, registration);
+    const response = await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id, expectedPriceCents: 1200 });
+    expect(response.status).toBe(409);
+    expect(
+      (await prisma.eventRegistration.findUniqueOrThrow({ where: { id: registration.id } })).status
+    ).toBe('cancelled');
+    expect(
+      await prisma.invoice.count({ where: { status: 'sent', familyId: clientFamilyId } })
+    ).toBe(0);
+  });
+  async function stage(priceCents = 4500) {
+    const event = await createEventFixture({
+      data: {
+        title: 'Stage cycle de vie',
+        type: 'stage',
+        ...futureEventDates(2),
+        capacity: 2,
+        priceCents,
+      },
+    });
+    const rider = await createClientRider();
+    const response = await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id });
+    return { event, rider, response, registration: response.body.registration };
+  }
+  function cancel(event, registration, token = clientToken) {
+    return request(app)
+      .post(`/api/v1/events/${event.id}/registrations/${registration.id}/cancel`)
+      .set(authHeader(token))
+      .send({});
+  }
+
+  it('annule la facture impayée et libère la charge une seule fois en concurrence', async () => {
+    const horse = await prisma.horse.create({
+      data: {
+        name: 'Cycle',
+        status: 'fit',
+        minLevel: 'initiation',
+        maxLevel: 'galop_7',
+        weeklyLoadHours: 0,
+        maxWeeklyLoadHours: 12,
+      },
+    });
+    const { event, registration, response } = await stage();
+    expect(response.status).toBe(201);
+    expect(registration.horse.id).toBe(horse.id);
+    const results = await Promise.all([cancel(event, registration), cancel(event, registration)]);
+    expect(results.map((result) => result.status)).toEqual([200, 200]);
+    expect((await getHorse(horse.id, event.startAt)).weeklyLoadHours).toBe(0);
+    const item = await prisma.invoiceItem.findUniqueOrThrow({
+      where: { eventRegistrationId: registration.id },
+      include: { invoice: true },
+    });
+    expect(item.invoice.status).toBe('cancelled');
+    expect(
+      (await prisma.eventRegistration.findUniqueOrThrow({ where: { id: registration.id } })).horseId
+    ).toBeNull();
+  });
+
+  it('conserve le paiement et expose le remboursement manuel après annulation', async () => {
+    const { event, registration } = await stage();
+    const item = await prisma.invoiceItem.findUniqueOrThrow({
+      where: { eventRegistrationId: registration.id },
+    });
+    const paidAt = new Date();
+    await prisma.invoice.update({
+      where: { id: item.invoiceId },
+      data: { status: 'paid', paidAt, stripePaymentIntentId: 'pi_stage_paid' },
+    });
+    expect((await cancel(event, registration)).status).toBe(200);
+    const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: item.invoiceId } });
+    expect(invoice.status).toBe('paid');
+    expect(invoice.paidAt).toEqual(paidAt);
+    expect(invoice.stripePaymentIntentId).toBe('pi_stage_paid');
+    const adminList = await request(app).get('/api/v1/events/admin').set(authHeader(adminToken));
+    const row = adminList.body.events.find((entry) => entry.id === event.id);
+    expect(row.registeredCount).toBe(0);
+    expect(row.registrations[0].status).toBe('cancelled');
+    expect(row.registrations[0].invoiceItem.invoice.status).toBe('paid');
+  });
+
+  it('enregistre un paiement Stripe tardif sans réactiver l’inscription annulée', async () => {
+    const { event, registration } = await stage();
+    const item = await prisma.invoiceItem.findUniqueOrThrow({
+      where: { eventRegistrationId: registration.id },
+    });
+    await prisma.invoice.update({
+      where: { id: item.invoiceId },
+      data: { stripeCheckoutSessionId: 'cs_stage_late' },
+    });
+    await cancel(event, registration);
+    const settle = () =>
+      prisma.$transaction(async (tx) => {
+        const payment = await lockPaymentTarget(tx, item.invoiceId, null, client.id);
+        return settlePaymentTarget(tx, payment, 'pi_stage_late');
+      });
+    expect(await settle()).toBe(true);
+    expect(await settle()).toBe(false);
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: item.invoiceId } })).status).toBe(
+      'paid'
+    );
+    expect(
+      (await prisma.eventRegistration.findUniqueOrThrow({ where: { id: registration.id } })).status
+    ).toBe('cancelled');
+  });
+
+  it('refuse l’annulation d’autrui et celle d’un stage commencé', async () => {
+    const { event, registration } = await stage();
+    expect((await cancel(event, registration, otherClientToken)).status).toBe(404);
+    await prisma.event.update({
+      where: { id: event.id },
+      data: { startAt: new Date(Date.now() - 1000) },
+    });
+    expect((await cancel(event, registration)).status).toBe(409);
+    expect(
+      (await prisma.eventRegistration.findUniqueOrThrow({ where: { id: registration.id } })).status
+    ).toBe('confirmed');
+  });
+
+  it('valide les dates fusionnées, la capacité et conserve les événements avec historique', async () => {
+    const { event, registration } = await stage(0);
+    const patch = (body) =>
+      request(app).patch(`/api/v1/events/${event.id}`).set(authHeader(adminToken)).send(body);
+    expect((await patch({ description: 'Description', location: 'Lieu' })).status).toBe(200);
+    const cleared = await patch({ description: '', location: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.event.description).toBeNull();
+    expect(cleared.body.event.location).toBeNull();
+    expect(
+      (await patch({ endAt: new Date(event.startAt.getTime() - 1000).toISOString() })).status
+    ).toBe(400);
+    expect((await patch({ priceCents: 1200 })).status).toBe(409);
+    const rider2 = await createClientRider({ firstName: 'Lucas' });
+    await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider2.id });
+    expect((await patch({ capacity: 1 })).status).toBe(409);
+    await cancel(event, registration);
+    expect(
+      (await request(app).delete(`/api/v1/events/${event.id}`).set(authHeader(adminToken))).status
+    ).toBe(409);
+    expect(
+      (
+        await request(app)
+          .patch('/api/v1/events/absent')
+          .set(authHeader(adminToken))
+          .send({ title: 'X' })
+      ).status
+    ).toBe(404);
+    expect(
+      (await request(app).delete('/api/v1/events/absent').set(authHeader(adminToken))).status
+    ).toBe(404);
+  });
+
+  it('crée une nouvelle facture après une annulation impayée, sans réutiliser l’ancienne', async () => {
+    const { event, rider, registration } = await stage();
+    await cancel(event, registration);
+    const response = await request(app)
+      .post(`/api/v1/events/${event.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id });
+    expect(response.status).toBe(201);
+    const invoices = await prisma.invoice.findMany({ where: { familyId: clientFamilyId } });
+    expect(invoices.map((row) => row.status).sort()).toEqual(['cancelled', 'sent']);
+  });
+
+  it('ne conserve aucune inscription lorsque la création de facture échoue', async () => {
+    vi.spyOn(billingService, 'createSentInvoiceForEventRegistration').mockRejectedValueOnce(
+      new Error('Indisponibilité facturation simulée')
+    );
+    const { event, response } = await stage();
+    expect(response.status).toBe(500);
+    expect(await prisma.eventRegistration.count({ where: { eventId: event.id } })).toBe(0);
+    expect(await prisma.invoice.count({ where: { familyId: clientFamilyId } })).toBe(0);
+  });
+});
+
 describe('Phase 5 — notifications & préférences', () => {
   it('lit, met à jour et respecte les préférences de notification par canal', async () => {
     const prefRes = await request(app)
@@ -122,7 +477,9 @@ describe('Phase 5 — notifications & préférences', () => {
       .set(authHeader(clientToken));
 
     expect(prefRes.status).toBe(200);
-    expect(prefRes.body.preferences).toHaveLength(8);
+    expect(prefRes.body.preferences.map((pref) => pref.type).sort()).toEqual(
+      [...NOTIFICATION_TYPE_VALUES].sort()
+    );
 
     const updateRes = await request(app)
       .put('/api/v1/notifications/preferences/invoice_created')
@@ -187,8 +544,8 @@ describe('Phase 5 — notifications & préférences', () => {
         title: 'Galop 3 notif',
         instructorId: instructor.id,
         spaceId: space.id,
-        startAt: new Date(Date.now() + 3 * 86400000),
-        endAt: new Date(Date.now() + 3 * 86400000 + 3600000),
+        startAt: nextSchoolCourseStart(3),
+        endAt: new Date(nextSchoolCourseStart(3).getTime() + 3600000),
         capacity: 8,
         minLevel: 'galop_1',
         maxLevel: 'galop_5',
@@ -196,6 +553,8 @@ describe('Phase 5 — notifications & préférences', () => {
       },
     });
     const rider = await createClientRider();
+
+    await createBookingContract(rider.id, course.startAt);
 
     const enrollRes = await request(app)
       .post(`/api/v1/courses/${course.id}/enrollments`)
@@ -252,8 +611,8 @@ describe('Phase 5 — notifications & préférences', () => {
         title: 'Sans email',
         instructorId: instructor.id,
         spaceId: space.id,
-        startAt: new Date(Date.now() + 4 * 86400000),
-        endAt: new Date(Date.now() + 4 * 86400000 + 3600000),
+        startAt: nextSchoolCourseStart(4),
+        endAt: new Date(nextSchoolCourseStart(4).getTime() + 3600000),
         capacity: 8,
         minLevel: 'galop_1',
         maxLevel: 'galop_5',
@@ -261,6 +620,7 @@ describe('Phase 5 — notifications & préférences', () => {
       },
     });
     const rider = await createClientRider({ firstName: 'Léa' });
+    await createBookingContract(rider.id, course.startAt);
 
     const enrollRes = await request(app)
       .post(`/api/v1/courses/${course.id}/enrollments`)
@@ -278,8 +638,49 @@ describe('Phase 5 — notifications & préférences', () => {
 });
 
 describe('Phase 5 — événements', () => {
+  it('renomme un stage sans changer ses horaires, ses ressources ni le prix facturé', async () => {
+    const stage = await createEventFixture({
+      data: {
+        title: 'Stage payant à renommer',
+        type: 'stage',
+        ...futureEventDates(2),
+        capacity: 4,
+        priceCents: 3500,
+      },
+    });
+    const title = 'Stage payant renommé';
+    await request(app)
+      .patch(`/api/v1/events/${stage.id}`)
+      .set(authHeader(adminToken))
+      .send({ title })
+      .expect(200);
+    const stored = await prisma.event.findUniqueOrThrow({ where: { id: stage.id } });
+    expect(stored).toMatchObject({
+      title,
+      type: stage.type,
+      startAt: stage.startAt,
+      endAt: stage.endAt,
+      instructorId: stage.instructorId,
+      spaceId: stage.spaceId,
+      capacity: 4,
+      priceCents: 3500,
+    });
+
+    const rider = await createClientRider();
+    const { body } = await request(app)
+      .post(`/api/v1/events/${stage.id}/registrations`)
+      .set(authHeader(clientToken))
+      .send({ riderId: rider.id })
+      .expect(201);
+    const line = await prisma.invoiceItem.findUniqueOrThrow({
+      where: { eventRegistrationId: body.registration.id },
+      include: { invoice: true },
+    });
+    expect(line.invoice).toMatchObject({ familyId: clientFamilyId, totalCents: 3500 });
+  });
+
   it('publie les événements à venir et permet une inscription client avec notification', async () => {
-    const pastEvent = await prisma.event.create({
+    const pastEvent = await createEventFixture({
       data: {
         title: 'Stage passé',
         type: 'stage',
@@ -288,13 +689,12 @@ describe('Phase 5 — événements', () => {
         capacity: 8,
       },
     });
-    await prisma.event.create({
+    await createEventFixture({
       data: {
         title: 'Stage été',
         description: 'Préparation Galop 4',
         type: 'stage',
-        startAt: new Date('2026-10-10T09:00:00.000Z'),
-        endAt: new Date('2026-10-10T17:00:00.000Z'),
+        ...futureEventDates(8),
         capacity: 2,
         priceCents: 3500,
         location: 'Grand manège',
@@ -325,12 +725,11 @@ describe('Phase 5 — événements', () => {
   });
 
   it('refuse les inscriptions si la capacité est atteinte', async () => {
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Concours interne',
         type: 'competition_internal',
-        startAt: new Date('2026-11-15T08:00:00.000Z'),
-        endAt: new Date('2026-11-15T18:00:00.000Z'),
+        ...futureEventDates(10),
         capacity: 1,
       },
     });
@@ -359,12 +758,11 @@ describe('Phase 5 — événements', () => {
   });
 
   it('deux inscriptions simultanées pour la dernière place : une seule passe', async () => {
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Dernière place',
         type: 'stage',
-        startAt: new Date('2026-11-20T08:00:00.000Z'),
-        endAt: new Date('2026-11-20T18:00:00.000Z'),
+        ...futureEventDates(10),
         capacity: 1,
       },
     });
@@ -391,12 +789,11 @@ describe('Phase 5 — événements', () => {
   });
 
   it('refuse l’inscription événement sans documents validés et autorise le force admin', async () => {
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage documents',
         type: 'stage',
-        startAt: new Date('2026-12-01T09:00:00.000Z'),
-        endAt: new Date('2026-12-01T17:00:00.000Z'),
+        ...futureEventDates(8),
         capacity: 4,
       },
     });
@@ -421,12 +818,11 @@ describe('Phase 5 — événements', () => {
   });
 
   it('crée une facture envoyée à l’inscription si le stage est tarifé (Excel 12.1)', async () => {
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage Galop 4',
         type: 'stage',
-        startAt: new Date('2026-10-20T09:00:00.000Z'),
-        endAt: new Date('2026-10-20T17:00:00.000Z'),
+        ...futureEventDates(8),
         capacity: 8,
         priceCents: 4500,
       },
@@ -466,12 +862,12 @@ describe('Phase 5 — événements', () => {
   });
 
   it('n’émet pas de facture si le prix du stage est 0', async () => {
-    const event = await prisma.event.create({
+    await prisma.user.update({ where: { id: client.id }, data: { address: null } });
+    const event = await createEventFixture({
       data: {
         title: 'Porte ouverte',
         type: 'stage',
-        startAt: new Date('2026-11-02T09:00:00.000Z'),
-        endAt: new Date('2026-11-02T12:00:00.000Z'),
+        ...futureEventDates(3),
         capacity: 20,
         priceCents: 0,
       },
@@ -488,12 +884,11 @@ describe('Phase 5 — événements', () => {
 
   it('reste idempotente si la facture stage est demandée deux fois', async () => {
     const rider = await createClientRider();
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage idempotent',
         type: 'stage',
-        startAt: new Date('2026-12-10T09:00:00.000Z'),
-        endAt: new Date('2026-12-10T12:00:00.000Z'),
+        ...futureEventDates(3),
         capacity: 4,
         priceCents: 2000,
       },
@@ -526,7 +921,7 @@ describe('Phase 5 — événements', () => {
     ).toBe(1);
   });
 
-  it('attribue un cheval fit sous charge max et incrémente la charge (Excel 11.2)', async () => {
+  it('attribue un cheval fit et calcule sa charge datée sans reprendre le compteur historique', async () => {
     const horse = await prisma.horse.create({
       data: {
         name: 'Indigo',
@@ -537,12 +932,11 @@ describe('Phase 5 — événements', () => {
         maxWeeklyLoadHours: 12,
       },
     });
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage charge',
         type: 'stage',
-        startAt: new Date('2026-10-12T09:00:00.000Z'),
-        endAt: new Date('2026-10-12T11:00:00.000Z'),
+        ...futureEventDates(2),
         capacity: 4,
       },
     });
@@ -555,8 +949,8 @@ describe('Phase 5 — événements', () => {
     expect(registerRes.status).toBe(201);
     expect(registerRes.body.registration.horse.id).toBe(horse.id);
 
-    const refreshed = await prisma.horse.findUniqueOrThrow({ where: { id: horse.id } });
-    expect(refreshed.weeklyLoadHours).toBe(3);
+    const refreshed = await getHorse(horse.id, event.startAt);
+    expect(refreshed.weeklyLoadHours).toBe(2);
 
     const adminList = await request(app).get('/api/v1/events/admin').set(authHeader(adminToken));
     expect(adminList.status).toBe(200);
@@ -575,7 +969,7 @@ describe('Phase 5 — événements', () => {
         maxWeeklyLoadHours: 12,
       },
     });
-    await prisma.horse.create({
+    const saturated = await prisma.horse.create({
       data: {
         name: 'Saturé',
         status: 'fit',
@@ -585,16 +979,17 @@ describe('Phase 5 — événements', () => {
         maxWeeklyLoadHours: 12,
       },
     });
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage saturé',
         type: 'stage',
-        startAt: new Date('2026-10-13T09:00:00.000Z'),
-        endAt: new Date('2026-10-13T11:00:00.000Z'),
+        ...futureEventDates(2),
         capacity: 4,
       },
     });
     const rider = await createClientRider();
+
+    await createHorseWorkFixture(saturated.id, rider.id, event.startAt, 12);
 
     const registerRes = await request(app)
       .post(`/api/v1/events/${event.id}/registrations`)
@@ -631,12 +1026,11 @@ describe('Phase 5 — événements', () => {
         maxWeeklyLoadHours: 12,
       },
     });
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage override',
         type: 'stage',
-        startAt: new Date('2026-10-14T09:00:00.000Z'),
-        endAt: new Date('2026-10-14T12:00:00.000Z'),
+        ...futureEventDates(3),
         capacity: 4,
       },
     });
@@ -658,8 +1052,8 @@ describe('Phase 5 — événements', () => {
     expect(overrideRes.body.registration.horse.id).toBe(horseB.id);
 
     const [afterA, afterB] = await Promise.all([
-      prisma.horse.findUniqueOrThrow({ where: { id: horseA.id } }),
-      prisma.horse.findUniqueOrThrow({ where: { id: horseB.id } }),
+      getHorse(horseA.id, event.startAt),
+      getHorse(horseB.id, event.startAt),
     ]);
     expect(afterA.weeklyLoadHours).toBe(0);
     expect(afterB.weeklyLoadHours).toBe(3);
@@ -672,7 +1066,7 @@ describe('Phase 5 — événements', () => {
     expect(cancelRes.body.registration.status).toBe('cancelled');
     expect(cancelRes.body.registration.horse).toBeNull();
 
-    const afterCancel = await prisma.horse.findUniqueOrThrow({ where: { id: horseB.id } });
+    const afterCancel = await getHorse(horseB.id, event.startAt);
     expect(afterCancel.weeklyLoadHours).toBe(0);
   });
 
@@ -687,12 +1081,11 @@ describe('Phase 5 — événements', () => {
         maxWeeklyLoadHours: 12,
       },
     });
-    const event = await prisma.event.create({
+    const event = await createEventFixture({
       data: {
         title: 'Stage batch',
         type: 'stage',
-        startAt: new Date('2026-10-15T09:00:00.000Z'),
-        endAt: new Date('2026-10-15T10:00:00.000Z'),
+        ...futureEventDates(1),
         capacity: 4,
       },
     });
@@ -713,12 +1106,58 @@ describe('Phase 5 — événements', () => {
       where: { id: registration.id },
     });
     expect(updated.horseId).toBe(horse.id);
-    const refreshedHorse = await prisma.horse.findUniqueOrThrow({ where: { id: horse.id } });
+    const refreshedHorse = await getHorse(horse.id, event.startAt);
     expect(refreshedHorse.weeklyLoadHours).toBe(1);
   });
 });
 
 describe('Phase 5 — incidents', () => {
+  it('vérifie le rattachement au cours et conserve la première résolution', async () => {
+    const rider = await createClientRider();
+    const horse = await prisma.horse.create({ data: { name: 'Monture du signalement' } });
+    const otherHorse = await prisma.horse.create({ data: { name: 'Autre monture' } });
+    const space = await prisma.space.create({ data: { name: 'Manège incident', type: 'indoor' } });
+    const occurredAt = new Date('2026-10-12T16:10:00.000Z');
+    const course = await prisma.course.create({
+      data: {
+        title: 'Cours du signalement',
+        instructorId: admin.id,
+        spaceId: space.id,
+        startAt: new Date('2026-10-12T16:00:00.000Z'),
+        endAt: new Date('2026-10-12T17:00:00.000Z'),
+        capacity: 4,
+      },
+    });
+    await prisma.courseEnrollment.create({
+      data: { courseId: course.id, riderId: rider.id, horseId: horse.id },
+    });
+    const report = (horseId = horse.id) =>
+      request(app).post('/api/v1/incidents').set(authHeader(instructorToken)).send({
+        courseId: course.id,
+        riderId: rider.id,
+        horseId,
+        severity: 'critical',
+        description: 'Incident synthétique pendant la séance.',
+        occurredAt,
+      });
+    await report().expect(404);
+    await prisma.course.update({ where: { id: course.id }, data: { instructorId: instructor.id } });
+    await report(otherHorse.id).expect(400);
+    expect(await prisma.incident.count()).toBe(0);
+    const created = (await report().expect(201)).body.incident;
+    expect(created).toMatchObject({ courseId: course.id, riderId: rider.id, horseId: horse.id });
+
+    const resolve = () =>
+      request(app)
+        .post(`/api/v1/incidents/${created.id}/resolve`)
+        .set(authHeader(adminToken))
+        .expect(200);
+    const [first, second] = await Promise.all([resolve(), resolve()]);
+    expect(first.body.incident.resolvedAt).toBeTruthy();
+    expect(second.body.incident.resolvedAt).toBe(first.body.incident.resolvedAt);
+    expect((await resolve()).body.incident.resolvedAt).toBe(first.body.incident.resolvedAt);
+  });
+
   it('permet au moniteur de déclarer un incident critique puis à l’admin de le résoudre', async () => {
     const rider = await createClientRider();
 
@@ -761,8 +1200,7 @@ describe('Phase 5 — bénévolat', () => {
       .send({
         title: 'Buvette concours',
         description: 'Tenue de la buvette samedi matin',
-        startAt: '2026-11-20T08:00:00.000Z',
-        endAt: '2026-11-20T12:00:00.000Z',
+        ...futureEventDates(4),
         slots: 1,
       });
 

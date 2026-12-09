@@ -1,0 +1,22 @@
+{
+  "api": {
+    "passed": 783,
+    "files": 61,
+    "durationSeconds": 482.36,
+    "sourceLogSha256": "22c2e29a0d7cb11545895ac53739c04e096e03e02bcc3fa86c5a301628823ad5"
+  },
+  "browser": {
+    "startTime": "2026-11-10T14:11:11.424Z",
+    "duration": 41595.32,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "inputsSha256": {
+    "apps/api/src/services/billingNotifications.js": "7b06d5e18c57a1d4476e933a17a0fcba90240d34e18b55ce2b0600c1d246045a",
+    "apps/api/src/tests/billingNotifications.test.js": "a09a9865e2d954b1a3fa818ec8dfd271f3322bcde4139ffdb08f6f18a556f338",
+    "apps/api/prisma/migrations/20261110140000_billing_email_outbox/migration.sql": "81430885703dde2a72e469a9c2a0538309b56a7249db40fe3beebc6af821d163",
+    "playwright/isolated/booking-session.spec.js": "40280302c0ebfaacca7dbfda480e4f9c2caaba4ca91966de62e64eaef66f7797"
+  }
+}

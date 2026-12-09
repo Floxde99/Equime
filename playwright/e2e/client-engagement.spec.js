@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { URL } from 'node:url';
 
+import { expect, test } from './fixtures.js';
 import { clickSidebarLink, loginAs, selectOptionByLabel } from './helpers.js';
 
 test('un client peut consulter les stages et inscrire Emma au stage vacances', async ({ page }) => {
@@ -22,8 +23,14 @@ test('un client peut consulter les stages et inscrire Emma au stage vacances', a
     .last();
 
   await selectOptionByLabel(stageCard, 'Cavalier', /Emma Moreau/);
+  const created = page.waitForResponse(
+    (response) =>
+      /\/api\/v1\/events\/[^/]+\/registrations$/.test(new URL(response.url()).pathname) &&
+      response.request().method() === 'POST'
+  );
   await stageCard.getByRole('button', { name: 'Inscrire' }).click();
-  await expect(page.getByText(/Inscription confirmée|déjà inscrit/i)).toBeVisible({
+  expect((await created).status()).toBe(201);
+  await expect(page.getByText(/Inscription confirmée/i)).toBeVisible({
     timeout: 15_000,
   });
 });

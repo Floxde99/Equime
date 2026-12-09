@@ -1,6 +1,6 @@
 /**
  * Mode de paiement exposé par l’API publique.
- * @typedef {{ provider: 'stripe' | 'simulated', mode: 'test' | 'live' }} PaymentConfig
+ * @typedef {{ provider: 'stripe' | 'simulated' | 'unavailable', mode: 'test' | 'live' | null }} PaymentConfig
  */
 
 /**

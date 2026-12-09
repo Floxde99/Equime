@@ -1,0 +1,238 @@
+{
+  "sourceReportSha256": "6d7631953b6adf693e5b1b94d5b2a0537705ea6fcc105623cd8f423e14fc8191",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468",
+  "stats": {
+    "startTime": "2026-11-10T09:15:11.694Z",
+    "duration": 42443.018000000004,
+    "expected": 16,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "cases": [
+    {
+      "file": "admin-flow.spec.js",
+      "line": 4,
+      "title": "un admin consulte le tableau de bord, une fiche cheval et les adhérents",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 3652,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "auth.spec.js",
+      "line": 3,
+      "title": "un visiteur peut créer un compte client puis se déconnecter",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 1734,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "billing-flow.spec.js",
+      "line": 4,
+      "title": "un client peut payer une facture et l’admin voit le statut mis à jour",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 4824,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "client-engagement.spec.js",
+      "line": 6,
+      "title": "un client peut consulter les stages et inscrire Emma au stage vacances",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 4486,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "client-engagement.spec.js",
+      "line": 38,
+      "title": "un client parcourt messages, bénévolat, compte et notifications",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 3242,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "client-flow.spec.js",
+      "line": 6,
+      "title": "un client peut ajouter un cavalier, réserver un cours et consulter le planning",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 4520,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "guards.spec.js",
+      "line": 4,
+      "title": "un visiteur est redirigé vers la connexion depuis l’espace client",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 969,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "guards.spec.js",
+      "line": 10,
+      "title": "un client connecté ne peut pas rester sur l’espace administration",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 1840,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "instructor-flow.spec.js",
+      "line": 4,
+      "title": "un moniteur accède au planning et à l’appel de séance",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 1935,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "instructor-smoke.spec.js",
+      "line": 4,
+      "title": "un moniteur consulte le carnet de santé et les incidents",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 2369,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "public.spec.js",
+      "line": 3,
+      "title": "un visiteur voit la vitrine, la navigation et peut s’inscrire à la newsletter",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 2933,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "public.spec.js",
+      "line": 45,
+      "title": "la page légale /mentions-legales est accessible depuis le pied de page",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 945,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "public.spec.js",
+      "line": 45,
+      "title": "la page légale /confidentialite est accessible depuis le pied de page",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 2551,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "public.spec.js",
+      "line": 45,
+      "title": "la page légale /cgv est accessible depuis le pied de page",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 902,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "public.spec.js",
+      "line": 56,
+      "title": "les CGV annoncent l’exception de rétractation des stages à date fixe",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 763,
+          "retry": 0
+        }
+      ]
+    },
+    {
+      "file": "public.spec.js",
+      "line": 61,
+      "title": "une adresse inconnue affiche la page introuvable",
+      "project": "",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration": 674,
+          "retry": 0
+        }
+      ]
+    }
+  ]
+}

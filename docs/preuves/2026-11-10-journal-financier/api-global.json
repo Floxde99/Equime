@@ -1,0 +1,8 @@
+{
+  "files": 60,
+  "passed": 776,
+  "durationSeconds": 341.07,
+  "terminalLogSha256": "ec8ad459c9f184cd13ade25c200f43645d7b80f61cad73fdcca1ca2123b387ed",
+  "migrationSha256": "44a29e2e6df8be3efaab29616afbfc93ccdf879552b550c7d8741921611138fe",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468"
+}

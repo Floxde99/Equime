@@ -1,0 +1,10 @@
+{
+  "started": "2026-11-09T14:14:55.398Z",
+  "finished": "2026-11-09T14:15:18.521Z",
+  "imageId": "sha256:d61abb271aa2c834c0855c94b3cd90b186b7e2ca94ceb1a98bd11295262f3a67",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468",
+  "signal": "SIGTERM",
+  "exitCode": 0,
+  "readinessAfterRestart": true,
+  "scope": "Processus index.js, dépendances réelles, arrêt au repos et reprise ; pas de mutation en vol ni sauvegarde complète."
+}

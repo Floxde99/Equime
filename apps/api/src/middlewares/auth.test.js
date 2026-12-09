@@ -6,10 +6,16 @@
 import { ROLES } from '@equime/shared';
 import express from 'express';
 import request from 'supertest';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
-import { signAccessToken } from '../services/tokenService.js';
+import {
+  createUser,
+  accessTokenFor,
+  resetAuthTables,
+  resetRateLimits,
+} from '../tests/coreHelpers.js';
 
 import { requireAuth, requireRole } from './auth.js';
 import { errorHandler } from './errorHandler.js';
@@ -29,9 +35,15 @@ function buildApp() {
 const app = buildApp();
 
 /** @param {string} role */
-function tokenFor(role) {
-  return signAccessToken({ id: `user_${role}`, role }).token;
+async function tokenFor(role) {
+  const user = await createUser({ email: `middleware-${role}@test.fr`, role });
+  return accessTokenFor(user);
 }
+
+beforeEach(async () => {
+  await resetAuthTables();
+  await resetRateLimits();
+});
 
 describe('requireRole', () => {
   it('refuse sans token (401)', async () => {
@@ -42,7 +54,7 @@ describe('requireRole', () => {
   it("refuse un client sur une route admin (403, pas d'info sur la ressource)", async () => {
     const res = await request(app)
       .get('/admin-only')
-      .set('Authorization', `Bearer ${tokenFor(ROLES.CLIENT)}`);
+      .set('Authorization', `Bearer ${await tokenFor(ROLES.CLIENT)}`);
 
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('FORBIDDEN');
@@ -51,7 +63,7 @@ describe('requireRole', () => {
   it('accepte un admin sur une route admin', async () => {
     const res = await request(app)
       .get('/admin-only')
-      .set('Authorization', `Bearer ${tokenFor(ROLES.ADMIN)}`);
+      .set('Authorization', `Bearer ${await tokenFor(ROLES.ADMIN)}`);
 
     expect(res.status).toBe(200);
   });
@@ -59,13 +71,13 @@ describe('requireRole', () => {
   it('accepte chacun des rôles listés (admin OU moniteur)', async () => {
     const admin = await request(app)
       .get('/staff')
-      .set('Authorization', `Bearer ${tokenFor(ROLES.ADMIN)}`);
+      .set('Authorization', `Bearer ${await tokenFor(ROLES.ADMIN)}`);
     const instructor = await request(app)
       .get('/staff')
-      .set('Authorization', `Bearer ${tokenFor(ROLES.INSTRUCTOR)}`);
+      .set('Authorization', `Bearer ${await tokenFor(ROLES.INSTRUCTOR)}`);
     const client = await request(app)
       .get('/staff')
-      .set('Authorization', `Bearer ${tokenFor(ROLES.CLIENT)}`);
+      .set('Authorization', `Bearer ${await tokenFor(ROLES.CLIENT)}`);
 
     expect(admin.status).toBe(200);
     expect(instructor.status).toBe(200);
@@ -73,6 +85,8 @@ describe('requireRole', () => {
   });
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await resetAuthTables();
+  await prisma.$disconnect();
   redis.disconnect();
 });

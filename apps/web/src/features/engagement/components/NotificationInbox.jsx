@@ -71,7 +71,7 @@ export function NotificationInbox() {
           {notifications.map((notification) => (
             <li
               key={notification.id}
-              className="rounded-xl border border-border-on-card bg-paper p-4"
+              className="min-w-0 rounded-xl border border-border-on-card bg-paper p-4 [overflow-wrap:anywhere]"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

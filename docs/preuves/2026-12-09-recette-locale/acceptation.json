@@ -1,0 +1,66 @@
+{
+  "source": "test-results/acceptance-isolated/report.json",
+  "originalSha256": "8c498836f73fca5456971b52e9b299fba8e61aa090544e2f6a233f973ccdc2ee",
+  "stats": {
+    "startTime": "2026-12-09T09:20:05.088Z",
+    "duration": 74940.676,
+    "expected": 4,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "cases": [
+    {
+      "title": "le secrétariat modifie le tarif pendant que Lina garde son devis ouvert",
+      "project": "chromium",
+      "file": "acceptance-quote.spec.js",
+      "line": 41,
+      "status": "expected",
+      "attempts": [
+        {
+          "status": "passed",
+          "durationMs": 13928
+        }
+      ]
+    },
+    {
+      "title": "l’absence d’Emma rend sa séance et Chloé reprend la place",
+      "project": "chromium",
+      "file": "acceptance-quote.spec.js",
+      "line": 115,
+      "status": "expected",
+      "attempts": [
+        {
+          "status": "passed",
+          "durationMs": 10024
+        }
+      ]
+    },
+    {
+      "title": "le stage annule la facture impayée et le club consigne le remboursement du règlement simulé",
+      "project": "chromium",
+      "file": "acceptance-quote.spec.js",
+      "line": 194,
+      "status": "expected",
+      "attempts": [
+        {
+          "status": "passed",
+          "durationMs": 13661
+        }
+      ]
+    },
+    {
+      "title": "Camille reprend le cours de Julien, fait l’appel et le club résout son incident",
+      "project": "chromium",
+      "file": "acceptance-quote.spec.js",
+      "line": 279,
+      "status": "expected",
+      "attempts": [
+        {
+          "status": "passed",
+          "durationMs": 18008
+        }
+      ]
+    }
+  ]
+}

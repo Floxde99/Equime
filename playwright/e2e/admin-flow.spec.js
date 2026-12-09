@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-
+import { expect, test } from './fixtures.js';
 import { clickSidebarLink, loginAs } from './helpers.js';
 
 test('un admin consulte le tableau de bord, une fiche cheval et les adhérents', async ({

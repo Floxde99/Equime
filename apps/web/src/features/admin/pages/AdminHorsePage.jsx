@@ -16,6 +16,7 @@ import { useForm } from 'react-hook-form';
 import { Link, useNavigate, useParams } from 'react-router';
 import { z } from 'zod';
 
+import { Alert } from '@/components/ui/alert.jsx';
 import { Badge } from '@/components/ui/badge.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { Card } from '@/components/ui/card.jsx';
@@ -40,6 +41,7 @@ import {
   uploadHorsePhoto,
 } from '@/features/admin/api.js';
 import { filterHealthLogs, formatHealthLogDate, horseLoadPercent } from '@/lib/horseDirectory.js';
+import { invalidateHorseWork } from '@/lib/horseWorkQueries.js';
 
 const HORSE_VARIANT = {
   fit: 'success',
@@ -90,6 +92,8 @@ export function AdminHorsePage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [pendingDelete, setPendingDelete] = useState(false);
+  const [availabilityNotice, setAvailabilityNotice] = useState('');
+  const [photoNotice, setPhotoNotice] = useState('');
   const [logTypeFilter, setLogTypeFilter] = useState('all');
 
   const horseQuery = useQuery({
@@ -137,16 +141,31 @@ export function AdminHorsePage() {
       });
     },
     onSuccess: (updated) => {
+      invalidateHorseWork(qc);
       qc.setQueryData(['admin-horse', id], updated);
-      qc.invalidateQueries({ queryKey: ['horses'] });
     },
   });
 
   const statusMutation = useMutation({
     mutationFn: (status) => updateHorse(id, { status }),
     onSuccess: (updated) => {
+      invalidateHorseWork(qc);
       qc.setQueryData(['admin-horse', id], updated);
-      qc.invalidateQueries({ queryKey: ['horses'] });
+      const result = updated.reassignment;
+      setAvailabilityNotice(
+        result
+          ? [
+              result.futureCount
+                ? `${result.futureCount} séance(s) : remplacement automatique en cours. Les cavaliers restent inscrits.`
+                : 'Aucune affectation future à remplacer.',
+              result.ongoingCount
+                ? `${result.ongoingCount} séance(s) déjà commencée(s) : historique conservé, vérification nécessaire auprès du moniteur.`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : 'Statut enregistré.'
+      );
     },
   });
 
@@ -156,6 +175,7 @@ export function AdminHorsePage() {
       qc.setQueryData(['admin-horse', id], updated);
       qc.invalidateQueries({ queryKey: ['horses'] });
       qc.invalidateQueries({ queryKey: ['horse-photo-blob', id] });
+      setPhotoNotice('Photo enregistrée.');
     },
   });
 
@@ -165,13 +185,14 @@ export function AdminHorsePage() {
       qc.setQueryData(['admin-horse', id], updated);
       qc.invalidateQueries({ queryKey: ['horses'] });
       qc.invalidateQueries({ queryKey: ['horse-photo-blob', id] });
+      setPhotoNotice('Photo retirée.');
     },
   });
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteHorse(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['horses'] });
+      invalidateHorseWork(qc);
       navigate('/admin/cavalerie');
     },
   });
@@ -201,6 +222,8 @@ export function AdminHorsePage() {
 
   const load = horse ? horseLoadPercent(horse) : 0;
   const overAlert = horse ? horse.weeklyLoadHours >= horse.alertThresholdHours : false;
+  const photoBusy = photoMutation.isPending || removePhotoMutation.isPending;
+  const photoError = photoMutation.error ?? removePhotoMutation.error;
 
   return (
     <div className="space-y-6">
@@ -248,42 +271,70 @@ export function AdminHorsePage() {
               }
             />
 
+            {availabilityNotice ? <Alert variant="info">{availabilityNotice}</Alert> : null}
+
             <div className="space-y-6">
               <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
                 <Card className="overflow-hidden p-0">
                   <HorsePortrait horse={horse} alt="" className="aspect-square w-full" />
                   <div className="flex flex-wrap gap-2 p-4">
-                    <label className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border border-border-on-card bg-card px-4 font-sans text-sm font-semibold text-on-card hover:bg-border-on-card/40">
+                    <label className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border border-border-on-card bg-card px-4 font-sans text-sm font-semibold text-on-card hover:bg-border-on-card/40 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2">
                       <input
                         type="file"
+                        disabled={photoBusy || deleteMutation.isPending}
                         accept="image/jpeg,image/png,image/webp"
                         className="sr-only"
                         onChange={(event) => {
                           const file = event.target.files?.[0];
-                          if (file) photoMutation.mutate(file);
+                          if (file) {
+                            setPhotoNotice('');
+                            photoMutation.reset();
+                            removePhotoMutation.reset();
+                            photoMutation.mutate(file);
+                          }
                           event.target.value = '';
                         }}
                       />
-                      {horse.photoUrl ? 'Remplacer' : 'Ajouter une photo'}
+                      {photoMutation.isPending
+                        ? 'Enregistrement…'
+                        : horse.photoUrl
+                          ? 'Remplacer'
+                          : 'Ajouter une photo'}
                     </label>
                     {horse.photoUrl ? (
                       <Button
                         type="button"
                         variant="ghost"
-                        disabled={removePhotoMutation.isPending}
-                        onClick={() => removePhotoMutation.mutate()}
+                        disabled={photoBusy || deleteMutation.isPending}
+                        loading={removePhotoMutation.isPending}
+                        onClick={() => {
+                          setPhotoNotice('');
+                          photoMutation.reset();
+                          removePhotoMutation.reset();
+                          removePhotoMutation.mutate();
+                        }}
                       >
                         Retirer
                       </Button>
                     ) : null}
                   </div>
+                  {photoError ? (
+                    <div className="px-4 pb-4">
+                      <Alert>{photoError.message ?? 'Impossible de modifier la photo.'}</Alert>
+                    </div>
+                  ) : null}
+                  {photoNotice ? (
+                    <p role="status" className="px-4 pb-4 text-sm text-muted-on-card">
+                      {photoNotice}
+                    </p>
+                  ) : null}
                 </Card>
 
                 <Card>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="sm:col-span-2">
                       <p className="font-sans text-xs font-semibold uppercase tracking-wide text-muted-on-card">
-                        Charge hebdomadaire
+                        Charge planifiée cette semaine (Marseille)
                       </p>
                       <div
                         className="mt-2 h-1.5 overflow-hidden rounded-full bg-paper"
@@ -343,7 +394,15 @@ export function AdminHorsePage() {
                   <Field label="Race" htmlFor="edit-horse-breed" hint="Facultatif.">
                     <Input id="edit-horse-breed" {...identityForm.register('breed')} />
                   </Field>
-                  <Field label="Année de naissance" htmlFor="edit-horse-year" hint="Facultatif.">
+                  <Field
+                    label="Année de naissance"
+                    htmlFor="edit-horse-year"
+                    hint="Facultatif. De 1980 à 2100."
+                    error={
+                      identityForm.formState.errors.birthYear &&
+                      'Saisissez une année entière de 1980 à 2100.'
+                    }
+                  >
                     <Input
                       id="edit-horse-year"
                       type="number"
@@ -352,16 +411,24 @@ export function AdminHorsePage() {
                   </Field>
                   <Select
                     label="Niveau minimum"
+                    error={identityForm.formState.errors.minLevel?.message}
                     options={LEVEL_OPTIONS}
                     {...identityForm.register('minLevel')}
                   />
                   <Select
                     label="Niveau maximum"
-                    error={identityForm.formState.errors.minLevel?.message}
+                    error={identityForm.formState.errors.maxLevel?.message}
                     options={LEVEL_OPTIONS}
                     {...identityForm.register('maxLevel')}
                   />
-                  <Field label="Charge max (heures / semaine)" htmlFor="edit-horse-max">
+                  <Field
+                    label="Charge max (heures / semaine)"
+                    htmlFor="edit-horse-max"
+                    error={
+                      identityForm.formState.errors.maxWeeklyLoadHours &&
+                      'Saisissez une charge supérieure à 0 et au plus égale à 40 heures.'
+                    }
+                  >
                     <Input
                       id="edit-horse-max"
                       type="number"
@@ -369,7 +436,14 @@ export function AdminHorsePage() {
                       {...identityForm.register('maxWeeklyLoadHours')}
                     />
                   </Field>
-                  <Field label="Seuil d’alerte (heures)" htmlFor="edit-horse-alert">
+                  <Field
+                    label="Seuil d’alerte (heures)"
+                    htmlFor="edit-horse-alert"
+                    error={
+                      identityForm.formState.errors.alertThresholdHours &&
+                      'Saisissez un seuil supérieur à 0 et au plus égal à 40 heures.'
+                    }
+                  >
                     <Input
                       id="edit-horse-alert"
                       type="number"
@@ -384,7 +458,9 @@ export function AdminHorsePage() {
                       </p>
                     ) : null}
                     {identityMutation.isSuccess ? (
-                      <p className="font-sans text-sm text-success">Fiche enregistrée.</p>
+                      <p role="status" className="font-sans text-sm text-success">
+                        Fiche enregistrée.
+                      </p>
                     ) : null}
                     <Button type="submit" variant="secondary" loading={identityMutation.isPending}>
                       Enregistrer la fiche
@@ -523,7 +599,15 @@ export function AdminHorsePage() {
                 ) : null}
               </Card>
 
-              <Button type="button" variant="ghost" onClick={() => setPendingDelete(true)}>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={photoBusy || deleteMutation.isPending}
+                onClick={() => {
+                  deleteMutation.reset();
+                  setPendingDelete(true);
+                }}
+              >
                 Supprimer ce cheval
               </Button>
             </div>
@@ -535,7 +619,13 @@ export function AdminHorsePage() {
               loading={deleteMutation.isPending}
               onClose={() => setPendingDelete(false)}
               onConfirm={() => deleteMutation.mutate()}
-            />
+            >
+              {deleteMutation.isError ? (
+                <Alert>
+                  {deleteMutation.error?.message ?? 'Impossible de supprimer ce cheval.'}
+                </Alert>
+              ) : null}
+            </ConfirmDialog>
           </>
         )}
       </QueryState>

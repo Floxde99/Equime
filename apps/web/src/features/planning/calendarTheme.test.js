@@ -93,7 +93,7 @@ describe('toCalendarEvent', () => {
  * @param {number} [minute]
  */
 function localIso(hour, minute = 0) {
-  return new Date(2026, 7, 18, hour, minute, 0).toISOString();
+  return new Date(Date.UTC(2026, 7, 18, hour - 2, minute)).toISOString();
 }
 
 describe('planningSlotWindow', () => {

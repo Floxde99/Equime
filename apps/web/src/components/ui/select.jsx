@@ -13,9 +13,13 @@ export const Select = forwardRef(
    * }} props
    * @param {React.Ref<HTMLSelectElement>} ref
    */
-  function Select({ label, error, options, className, id, ...props }, ref) {
+  function Select(
+    { label, error, options, className, id, 'aria-describedby': describedBy, ...props },
+    ref
+  ) {
     const generatedId = useId();
-    const selectId = id ?? props.name ?? generatedId;
+    const selectId = id ?? generatedId;
+    const errorId = error ? `${selectId}-error` : undefined;
     return (
       <div className="space-y-1.5">
         {label ? (
@@ -29,7 +33,7 @@ export const Select = forwardRef(
         <select
           ref={ref}
           id={selectId}
-          aria-invalid={error ? true : undefined}
+          aria-describedby={[describedBy, errorId].filter(Boolean).join(' ') || undefined}
           className={cn(
             'h-11 w-full rounded-lg border border-border-on-card bg-card px-3 font-sans text-sm text-on-card',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
@@ -37,6 +41,7 @@ export const Select = forwardRef(
             className
           )}
           {...props}
+          aria-invalid={error ? true : props['aria-invalid']}
         >
           {options.map((opt) => (
             <option key={opt.value} value={opt.value}>
@@ -45,7 +50,7 @@ export const Select = forwardRef(
           ))}
         </select>
         {error ? (
-          <p role="alert" className="font-sans text-sm text-danger">
+          <p id={errorId} role="alert" className="font-sans text-sm text-danger">
             {error}
           </p>
         ) : null}

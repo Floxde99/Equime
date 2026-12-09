@@ -1,9 +1,9 @@
-import { deleteAccountSchema, subscribeFamilyPlanSchema, updateMeSchema } from '@equime/shared';
+import { deleteAccountSchema, updateMeSchema } from '@equime/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { Alert } from '@/components/ui/alert.jsx';
 import { Button } from '@/components/ui/button.jsx';
@@ -12,20 +12,14 @@ import { Field } from '@/components/ui/field.jsx';
 import { Input } from '@/components/ui/input.jsx';
 import { PageHeader } from '@/components/ui/page-header.jsx';
 import { QueryState } from '@/components/ui/query-state.jsx';
-import { Select } from '@/components/ui/select.jsx';
 import { deleteAccount, exportAccountData, updateProfile } from '@/features/auth/api.js';
-import {
-  fetchFamilySubscription,
-  fetchPublicPlans,
-  subscribeFamilyPlan,
-} from '@/features/billing/api.js';
-import { formatEuroCents } from '@/lib/money.js';
+import { RiderContractsPanel } from '@/features/billing/components/RiderContractsPanel.jsx';
+import { fetchRiders } from '@/features/riders/api.js';
 import { useAuthStore } from '@/stores/authStore.js';
 
 /** Compte famille : profil, export et suppression RGPD (Excel 3.1, US-1.6). */
 export function ClientAccountPage() {
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const clearAuth = useAuthStore((s) => s.clear);
@@ -33,15 +27,7 @@ export function ClientAccountPage() {
   const [profileOk, setProfileOk] = useState(false);
   const [exportOk, setExportOk] = useState(false);
 
-  const subscriptionQuery = useQuery({
-    queryKey: ['family-subscription'],
-    queryFn: fetchFamilySubscription,
-  });
-  const plansQuery = useQuery({
-    queryKey: ['public-plans'],
-    queryFn: fetchPublicPlans,
-  });
-  const hasPlan = Boolean(subscriptionQuery.data?.subscriptionPlanId);
+  const ridersQuery = useQuery({ queryKey: ['riders'], queryFn: fetchRiders });
 
   const profileForm = useForm({
     resolver: zodResolver(updateMeSchema),
@@ -49,6 +35,8 @@ export function ClientAccountPage() {
       firstName: user?.firstName ?? '',
       lastName: user?.lastName ?? '',
       phone: user?.phone ?? '',
+      address: user?.address ?? '',
+      billingAddressOpposed: user?.billingAddressOpposed ?? false,
     },
   });
 
@@ -96,26 +84,18 @@ export function ClientAccountPage() {
       />
 
       <QueryState
-        isPending={subscriptionQuery.isPending || plansQuery.isPending}
-        isError={subscriptionQuery.isError || plansQuery.isError}
-        error={subscriptionQuery.error ?? plansQuery.error}
-        onRetry={() => {
-          subscriptionQuery.refetch();
-          plansQuery.refetch();
-        }}
+        isPending={ridersQuery.isPending}
+        isError={ridersQuery.isError}
+        error={ridersQuery.error}
+        onRetry={ridersQuery.refetch}
       >
-        <FamilySubscriptionCard
-          subscription={subscriptionQuery.data}
-          plans={plansQuery.data ?? []}
-          onSubscribed={() => {
-            qc.invalidateQueries({ queryKey: ['family-subscription'] });
-          }}
-        />
+        <RiderContractsPanel riders={ridersQuery.data ?? []} />
       </QueryState>
 
       <Card title="Mes informations">
         <form
           className="space-y-4"
+          id="informations-facturation"
           onSubmit={profileForm.handleSubmit((values) => {
             setProfileOk(false);
             profileMutation.mutate(values);
@@ -175,15 +155,32 @@ export function ClientAccountPage() {
               {...profileForm.register('phone')}
             />
           </Field>
+          <Field
+            label="Adresse postale"
+            htmlFor="account-address"
+            hint="Nécessaire pour les nouvelles factures, sauf opposition explicite ci-dessous."
+            error={profileForm.formState.errors.address?.message}
+          >
+            <Input
+              id="account-address"
+              autoComplete="street-address"
+              invalid={!!profileForm.formState.errors.address}
+              {...profileForm.register('address')}
+            />
+          </Field>
+          <label className="flex min-h-11 items-center gap-3 font-sans text-sm">
+            <input type="checkbox" {...profileForm.register('billingAddressOpposed')} />
+            Je m’oppose à la présence de mon adresse postale sur mes nouvelles factures.
+          </label>
+          <p className="font-sans text-sm text-muted-on-card">
+            Ce choix s’applique aux prochaines factures. Les factures déjà émises conservent leurs
+            coordonnées d’origine.
+          </p>
           {profileOk ? <Alert variant="success">Profil mis à jour.</Alert> : null}
           {profileMutation.isError ? (
             <Alert>{profileMutation.error?.message ?? 'Mise à jour impossible'}</Alert>
           ) : null}
-          <Button
-            type="submit"
-            variant={hasPlan ? 'primary' : 'secondary'}
-            loading={profileMutation.isPending}
-          >
+          <Button type="submit" variant="secondary" loading={profileMutation.isPending}>
             Enregistrer
           </Button>
         </form>
@@ -211,9 +208,14 @@ export function ClientAccountPage() {
 
       <Card title="Supprimer mon compte">
         <p className="font-sans text-sm text-muted">
-          Cette action est irréversible. Vos données personnelles seront anonymisées, vos documents
-          supprimés et vos sessions révoquées. Les factures seront conservées de façon anonymisée
-          (obligation comptable).
+          Cette action est irréversible. Les informations d’identité de votre profil et de vos
+          cavaliers seront effacées, vos sessions fermées et vos justificatifs retirés du dossier.
+          Des factures et historiques seront conservés et peuvent encore contenir des données
+          personnelles. Consultez notre{' '}
+          <Link to="/confidentialite" className="underline">
+            politique de confidentialité
+          </Link>
+          .
         </p>
         <form
           className="mt-4 space-y-4"
@@ -233,80 +235,5 @@ export function ClientAccountPage() {
         </form>
       </Card>
     </div>
-  );
-}
-
-/**
- * @param {{
- *   subscription?: { sessionQuota: number, subscriptionPlan?: { name: string, priceCents: number, sessionsPerWeek: number } | null },
- *   plans: Array<{ id: string, name: string, priceCents: number, sessionsPerWeek: number, description?: string | null }>,
- *   onSubscribed: () => void,
- * }} props
- */
-function FamilySubscriptionCard({ subscription, plans, onSubscribed }) {
-  const plan = subscription?.subscriptionPlan;
-  const form = useForm({
-    resolver: zodResolver(subscribeFamilyPlanSchema),
-    defaultValues: { subscriptionPlanId: plans[0]?.id ?? '' },
-  });
-  const mutation = useMutation({
-    mutationFn: (values) => subscribeFamilyPlan(values.subscriptionPlanId),
-    onSuccess: () => onSubscribed(),
-  });
-
-  return (
-    <Card title="Formule d’abonnement">
-      {plan ? (
-        <div className="space-y-2">
-          <p className="font-sans text-sm font-semibold text-text">{plan.name}</p>
-          <p className="font-sans text-sm text-muted">
-            {formatEuroCents(plan.priceCents)} · {plan.sessionsPerWeek} séance(s) / semaine
-          </p>
-          <p className="font-sans text-sm text-on-card">
-            Quota restant : {subscription.sessionQuota} séance(s)
-          </p>
-          <p className="font-sans text-xs text-muted">
-            Pour changer de formule, contactez le secrétariat.
-          </p>
-        </div>
-      ) : (
-        <form
-          className="space-y-4"
-          onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
-          noValidate
-        >
-          <p className="font-sans text-sm text-muted">
-            Choisissez une formule pour activer les inscriptions aux cours. Le quota initial
-            correspond à quatre semaines de séances.
-          </p>
-          <Field
-            label="Formule"
-            htmlFor="family-plan"
-            error={form.formState.errors.subscriptionPlanId?.message}
-          >
-            <Select
-              id="family-plan"
-              options={plans.map((item) => ({
-                value: item.id,
-                label: `${item.name} — ${formatEuroCents(item.priceCents)} (${item.sessionsPerWeek} séance(s)/sem.)`,
-              }))}
-              {...form.register('subscriptionPlanId')}
-            />
-          </Field>
-          {mutation.isError ? (
-            <Alert>{mutation.error?.message ?? 'Souscription impossible'}</Alert>
-          ) : null}
-          {plans.length === 0 ? (
-            <p className="font-sans text-sm text-muted">
-              Aucune formule n’est proposée pour le moment.
-            </p>
-          ) : (
-            <Button type="submit" loading={mutation.isPending}>
-              Choisir une formule
-            </Button>
-          )}
-        </form>
-      )}
-    </Card>
   );
 }

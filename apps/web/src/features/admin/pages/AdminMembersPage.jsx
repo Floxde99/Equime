@@ -1,5 +1,4 @@
 import {
-  adminChangeFamilySubscriptionSchema,
   createMemberSchema,
   DOCUMENT_STATUS_LABELS,
   PASSWORD_POLICY,
@@ -11,6 +10,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { Link } from 'react-router';
 
 import { Alert } from '@/components/ui/alert.jsx';
 import { Badge } from '@/components/ui/badge.jsx';
@@ -34,9 +34,8 @@ import {
   unbanMember,
   updateMember,
 } from '@/features/admin/api.js';
-import { changeFamilySubscription, fetchSubscriptionPlans } from '@/features/billing/api.js';
+import { RiderContractsPanel } from '@/features/billing/components/RiderContractsPanel.jsx';
 import { STITCH_PHOTOS } from '@/lib/demoPhotos.js';
-import { formatEuroCents } from '@/lib/money.js';
 import { useDocumentViewer } from '@/lib/useDocumentViewer.js';
 
 /** Gestion des membres et validation des documents (US-9.2, US-9.3). */
@@ -45,6 +44,7 @@ export function AdminMembersPage() {
   const [pendingBan, setPendingBan] = useState(null);
   const [editingMember, setEditingMember] = useState(null);
   const [planMember, setPlanMember] = useState(null);
+  const [accountFeedback, setAccountFeedback] = useState('');
 
   const {
     data: members = [],
@@ -64,19 +64,37 @@ export function AdminMembersPage() {
     queryKey: ['riders-missing-license'],
     queryFn: fetchRidersMissingLicense,
   });
-  const { data: plans = [] } = useQuery({
-    queryKey: ['subscription-plans'],
-    queryFn: fetchSubscriptionPlans,
-  });
 
   const banMutation = useMutation({
     mutationFn: banMember,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-members'] }),
+    onSuccess: () => {
+      invalidateMemberAvailability();
+      setAccountFeedback(
+        'Compte suspendu. Les inscriptions existantes sont conservées. Vérifiez l’encadrement si ce membre est moniteur.'
+      );
+      setPendingBan(null);
+    },
   });
   const unbanMutation = useMutation({
     mutationFn: unbanMember,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-members'] }),
+    onSuccess: () => {
+      invalidateMemberAvailability();
+      setAccountFeedback(
+        'Compte réactivé. Les anciennes sessions restent révoquées ; une nouvelle connexion est nécessaire.'
+      );
+    },
   });
+
+  function invalidateMemberAvailability() {
+    for (const key of [
+      'admin-members',
+      'admin-instructors',
+      'planning-attention',
+      'enrollable',
+      'admin-events',
+    ])
+      qc.invalidateQueries({ queryKey: [key] });
+  }
 
   if (membersLoading || docsLoading || isError) {
     return (
@@ -96,8 +114,18 @@ export function AdminMembersPage() {
       <PageHeader
         eyebrow="Administration"
         title="Adhérents"
-        description="Création des comptes client et moniteur, édition des fiches et formules famille."
+        description="Création des comptes client et moniteur, édition des fiches et engagements par cavalier."
       />
+
+      {accountFeedback ? (
+        <Alert variant="info">
+          <p role="status">{accountFeedback}</p>
+          <Link className="underline" to="/admin">
+            Vérifier l’encadrement
+          </Link>
+        </Alert>
+      ) : null}
+      {unbanMutation.isError ? <Alert>{unbanMutation.error.message}</Alert> : null}
 
       <section className="relative overflow-hidden rounded-xl">
         <img src={STITCH_PHOTOS.membersBanner} alt="" className="h-48 w-full object-cover" />
@@ -171,7 +199,7 @@ export function AdminMembersPage() {
               key={member.id}
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-on-card bg-card p-4"
             >
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3">
                 <span
                   aria-hidden="true"
                   className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-paper font-sans text-sm font-semibold text-primary"
@@ -179,23 +207,18 @@ export function AdminMembersPage() {
                   {member.firstName?.[0]}
                   {member.lastName?.[0]}
                 </span>
-                <div>
-                  <p className="font-sans text-sm font-semibold text-text">
+                <div className="min-w-0">
+                  <p className="wrap-anywhere font-sans text-sm font-semibold text-text">
                     {member.firstName} {member.lastName}
                   </p>
-                  <p className="font-sans text-xs text-muted">
+                  <p className="break-all font-sans text-xs text-muted">
                     {member.email} — {ROLE_LABELS[member.role] ?? member.role}
-                    {member.family?.subscriptionPlan
-                      ? ` · ${member.family.subscriptionPlan.name} (${member.family.sessionQuota} séance(s))`
-                      : member.role === ROLES.CLIENT
-                        ? ' · sans formule'
-                        : ''}
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex max-w-full flex-wrap items-center gap-2">
                 {member.banned ? (
-                  <Badge variant="danger">Banni</Badge>
+                  <Badge variant="danger">Suspendu</Badge>
                 ) : (
                   <Badge variant="success">Actif</Badge>
                 )}
@@ -204,10 +227,10 @@ export function AdminMembersPage() {
                 </Button>
                 {member.role === ROLES.CLIENT && member.family ? (
                   <Button type="button" variant="ghost" onClick={() => setPlanMember(member)}>
-                    Formule
+                    Engagements
                   </Button>
                 ) : null}
-                {member.role === ROLES.CLIENT ? (
+                {[ROLES.CLIENT, ROLES.INSTRUCTOR].includes(member.role) ? (
                   member.banned ? (
                     <Button
                       type="button"
@@ -215,16 +238,19 @@ export function AdminMembersPage() {
                       loading={unbanMutation.isPending}
                       onClick={() => unbanMutation.mutate(member.id)}
                     >
-                      Débannir
+                      Réactiver
                     </Button>
                   ) : (
                     <Button
                       type="button"
                       variant="danger"
                       loading={banMutation.isPending}
-                      onClick={() => setPendingBan(member)}
+                      onClick={() => {
+                        banMutation.reset();
+                        setPendingBan(member);
+                      }}
                     >
-                      Bannir
+                      Suspendre
                     </Button>
                   )
                 ) : null}
@@ -236,14 +262,26 @@ export function AdminMembersPage() {
 
       <ConfirmDialog
         open={Boolean(pendingBan)}
-        title={pendingBan ? `Bannir ${pendingBan.firstName} ${pendingBan.lastName} ?` : ''}
-        confirmLabel="Bannir"
+        title={pendingBan ? `Suspendre ${pendingBan.firstName} ${pendingBan.lastName} ?` : ''}
+        confirmLabel="Suspendre"
         loading={banMutation.isPending}
         onClose={() => setPendingBan(null)}
         onConfirm={() => {
-          banMutation.mutate(pendingBan.id, { onSettled: () => setPendingBan(null) });
+          banMutation.mutate(pendingBan.id);
         }}
-      />
+      >
+        <p>
+          L’accès au compte et ses sessions seront révoqués. Les inscriptions et factures sont
+          conservées.
+        </p>
+        {pendingBan?.role === ROLES.INSTRUCTOR ? (
+          <p className="mt-2">
+            Les cours et stages de ce moniteur devront être vérifiés dans « Encadrement à vérifier »
+            sur la vue d’ensemble. Aucune séance n’est annulée automatiquement.
+          </p>
+        ) : null}
+        {banMutation.isError ? <Alert className="mt-2">{banMutation.error.message}</Alert> : null}
+      </ConfirmDialog>
 
       <EditMemberDialog
         member={editingMember}
@@ -254,15 +292,19 @@ export function AdminMembersPage() {
         }}
       />
 
-      <ChangePlanDialog
-        member={planMember}
-        plans={plans}
+      <Dialog
+        open={Boolean(planMember)}
         onClose={() => setPlanMember(null)}
-        onSaved={() => {
-          qc.invalidateQueries({ queryKey: ['admin-members'] });
-          setPlanMember(null);
-        }}
-      />
+        title={planMember ? `Engagements de la famille ${planMember.lastName}` : ''}
+      >
+        {planMember ? (
+          <RiderContractsPanel
+            key={planMember.family.id}
+            familyId={planMember.family.id}
+            riders={planMember.family.riders ?? []}
+          />
+        ) : null}
+      </Dialog>
     </div>
   );
 }
@@ -401,6 +443,7 @@ function EditMemberDialog({ member, onClose, onSaved }) {
       firstName: member?.firstName ?? '',
       lastName: member?.lastName ?? '',
       phone: member?.phone ?? '',
+      address: member?.address ?? '',
     },
   });
   const mutation = useMutation({
@@ -468,75 +511,20 @@ function EditMemberDialog({ member, onClose, onSaved }) {
               {...form.register('phone')}
             />
           </Field>
-          {mutation.isError ? (
-            <Alert>{mutation.error?.message ?? 'Mise à jour impossible'}</Alert>
-          ) : null}
-        </form>
-      ) : null}
-    </Dialog>
-  );
-}
-
-/**
- * @param {{
- *   member: object | null,
- *   plans: Array<{ id: string, name: string, priceCents: number, sessionsPerWeek: number, active?: boolean }>,
- *   onClose: () => void,
- *   onSaved: () => void,
- * }} props
- */
-function ChangePlanDialog({ member, plans, onClose, onSaved }) {
-  const currentId = member?.family?.subscriptionPlanId ?? plans[0]?.id ?? '';
-  const form = useForm({
-    resolver: zodResolver(adminChangeFamilySubscriptionSchema),
-    values: { subscriptionPlanId: currentId },
-  });
-  const mutation = useMutation({
-    mutationFn: (values) => changeFamilySubscription(member.family.id, values.subscriptionPlanId),
-    onSuccess: onSaved,
-  });
-  const options = plans.map((plan) => ({
-    value: plan.id,
-    label: `${plan.name} — ${formatEuroCents(plan.priceCents)} (${plan.sessionsPerWeek} séance(s)/sem.)${plan.active === false ? ' — inactive' : ''}`,
-  }));
-
-  return (
-    <Dialog
-      open={Boolean(member)}
-      onClose={onClose}
-      title={member ? `Formule de ${member.firstName} ${member.lastName}` : ''}
-      footer={
-        <>
-          <Button type="button" variant="ghost" onClick={onClose}>
-            Annuler
-          </Button>
-          <Button
-            type="button"
-            loading={mutation.isPending}
-            disabled={options.length === 0}
-            onClick={form.handleSubmit((values) => mutation.mutate(values))}
-          >
-            Appliquer la formule
-          </Button>
-        </>
-      }
-    >
-      {member ? (
-        <form className="space-y-4" noValidate>
-          <p>Le quota est réinitialisé à quatre semaines de séances du nouveau plan.</p>
           <Field
-            label="Formule"
-            htmlFor="admin-family-plan"
-            error={form.formState.errors.subscriptionPlanId?.message}
+            label="Adresse postale"
+            htmlFor="edit-address"
+            hint="Imprimée sur les factures de la famille."
+            error={form.formState.errors.address?.message}
           >
-            <Select
-              id="admin-family-plan"
-              options={options}
-              {...form.register('subscriptionPlanId')}
+            <Input
+              id="edit-address"
+              invalid={!!form.formState.errors.address}
+              {...form.register('address')}
             />
           </Field>
           {mutation.isError ? (
-            <Alert>{mutation.error?.message ?? 'Changement impossible'}</Alert>
+            <Alert>{mutation.error?.message ?? 'Mise à jour impossible'}</Alert>
           ) : null}
         </form>
       ) : null}
@@ -565,8 +553,7 @@ function PendingDocumentCard({ rider, onReviewed }) {
   });
 
   const { open: openDocViewer, openingKey: openingDoc, error: docError } = useDocumentViewer();
-  const openDocument = (docType) =>
-    openDocViewer(docType, () => fetchAdminRiderDocument(rider.id, docType));
+  const openLicense = () => openDocViewer('license', () => fetchAdminRiderDocument(rider.id));
 
   const pendingDocs = [
     rider.medicalCertificateStatus === 'pending' ? 'medical_certificate' : null,
@@ -590,15 +577,24 @@ function PendingDocumentCard({ rider, onReviewed }) {
                 {docType === 'medical_certificate' ? 'Certificat médical' : 'Licence'} —{' '}
                 {DOCUMENT_STATUS_LABELS.pending}
               </span>
-              <Button
-                type="button"
-                variant="secondary"
-                loading={openingDoc === docType}
-                onClick={() => openDocument(docType)}
-              >
-                Voir le document
-              </Button>
+              {docType === 'license' ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={openingDoc === 'license'}
+                  onClick={openLicense}
+                >
+                  Voir le document
+                </Button>
+              ) : null}
             </div>
+            {docType === 'medical_certificate' ? (
+              <p className="font-sans text-xs text-muted">
+                Déclaration sur l’honneur de la famille : validez après avoir vu l’original
+                (certificat, ou questionnaire de santé pour un mineur). Aucun document médical n’est
+                conservé.
+              </p>
+            ) : null}
             {docError ? <Alert className="mt-2">{docError}</Alert> : null}
             <Field label="Date d’expiration" htmlFor={`expires-${rider.id}-${docType}`}>
               <Input

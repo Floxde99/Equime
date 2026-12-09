@@ -4,8 +4,16 @@ export function fetchPublicEvents() {
   return apiFetch('/events').then((r) => r.events);
 }
 
+export function fetchMyEventRegistrations() {
+  return api.get('/events/mine').then((r) => r.registrations);
+}
+
 export function fetchAdminEvents() {
   return api.get('/events/admin').then((r) => r.events);
+}
+
+export function fetchTeachingEvents() {
+  return api.get('/events/teaching').then((r) => r.events);
 }
 
 /** @param {object} body */
@@ -35,6 +43,12 @@ export function cancelEventRegistration(eventId, registrationId) {
     .then((r) => r.registration);
 }
 
+export function recordStageRefund(eventId, registrationId, body) {
+  return api
+    .post(`/events/${eventId}/registrations/${registrationId}/refund`, body)
+    .then((r) => r.refund);
+}
+
 /** @param {string} eventId @param {string} registrationId @param {string} horseId */
 export function overrideEventHorse(eventId, registrationId, horseId) {
   return api
@@ -47,6 +61,9 @@ export function registerForEvent(eventId, riderId, options = {}) {
   return api
     .post(`/events/${eventId}/registrations`, {
       riderId,
+      ...(options.expectedPriceCents !== undefined
+        ? { expectedPriceCents: options.expectedPriceCents }
+        : {}),
       ...(options.force ? { force: true } : {}),
     })
     .then((r) => r.registration);
@@ -122,6 +139,10 @@ export function deleteVolunteerMission(id) {
 /** @param {string} id */
 export function signupVolunteerMission(id) {
   return api.post(`/volunteer-missions/${id}/signups`, {}).then((r) => r.signup);
+}
+
+export function cancelVolunteerSignup(id) {
+  return api.delete(`/volunteer-missions/${id}/signups/me`);
 }
 
 export function fetchMessageContacts() {

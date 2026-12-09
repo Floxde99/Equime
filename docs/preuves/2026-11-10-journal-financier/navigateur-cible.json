@@ -1,0 +1,27 @@
+{
+  "stats": {
+    "startTime": "2026-11-10T09:00:08.370Z",
+    "duration": 23956.792,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "sourceReportSha256": "bf4d7ea8525adf5852f9a79f8d7a28fb320d90cb2d8d6e76dd3a84f22fc7e969",
+  "testSourceSha256": "bfef79d15b7f3757fb5504514d7a63db232cd51c75ea039ad02fbef4d9a33b86",
+  "lockSha256": "37bf42bb7a107ab1d9a29034f1ce83213f07be87384d93dbefbb8138c2b00468",
+  "images": {
+    "desktop": {
+      "name": "historique-desktop.png",
+      "width": 508,
+      "height": 95,
+      "sha256": "9755b1a4c59d9bd9656d1d7ab948ecb1a1f8c1f377fd70005b6815fb84df738f"
+    },
+    "mobile": {
+      "name": "historique-mobile.png",
+      "width": 275,
+      "height": 115,
+      "sha256": "fffd97886d0962fe2a88c71434842f8dfe895ad84e7aa84c0fc0c435f15307a3"
+    }
+  }
+}

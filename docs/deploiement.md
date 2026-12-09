@@ -165,6 +165,31 @@ Redis Compose ; l'API reçoit `REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379`
 (injecté par `docker-compose.*.yml`, pas besoin de la définir à la main).
 Préférer un mot de passe URL-safe (`A-Za-z0-9`) pour éviter l'encodage dans l'URL.
 Le Redis de développement local reste sans AUTH.
+
+### 3.5 Compte PostgreSQL de l’API
+
+Renseigner `DATABASE_APP_URL` en préproduction et en production avec un compte `LOGIN` dédié et un mot de passe distinct de `POSTGRES_PASSWORD`. Utiliser des comptes et des secrets distincts entre instances. Le service de migration utilise toujours le propriétaire de la base. Le conteneur API ne reçoit que l’URL du compte dédié.
+
+À l’installation ou avant la première mise à jour vers cette configuration, remplir le fichier d’environnement de l’instance avec l’URL choisie. Démarrer uniquement PostgreSQL si nécessaire, puis ouvrir `psql` avec le propriétaire. Exemple pour la production à adapter à la préproduction avec `.env.preprod`, `docker-compose.preprod.yml` et `equime_preprod_api`.
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod config --quiet
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --wait postgres
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec postgres \
+  sh -lc 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+CREATE ROLE equime_prod_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+  NOINHERIT NOREPLICATION NOBYPASSRLS;
+\password equime_prod_api
+\quit
+```
+
+Saisir à l’invite le mot de passe enregistré dans `DATABASE_APP_URL`. Une valeur hexadécimale aléatoire évite l’encodage des caractères réservés dans l’URL. Si le rôle existe déjà, vérifier ses attributs et ses appartenances avant de poursuivre. Il ne doit posséder aucun objet de la base ni appartenir à un autre rôle. Pour une instance déjà en service, effectuer la transition pendant une fenêtre de maintenance et contrôler le démarrage, la disponibilité et un parcours de recette après la migration.
+
+Un retour à une ancienne révision peut réinjecter le compte propriétaire dans l’API. Vérifier la configuration de la révision cible dans la procédure de retour arrière.
+
 ---
 
 ## 4. Démarrage des stacks
@@ -175,14 +200,11 @@ Le Redis de développement local reste sans AUTH.
 cd ~/apps/equime-preprod
 cp .env.preprod.example .env.preprod && chmod 600 .env.preprod
 $EDITOR .env.preprod
+# Provisionner le compte PostgreSQL de l’API selon la section 3.5 avant le démarrage complet.
 docker compose -f docker-compose.preprod.yml --env-file .env.preprod up -d --build
 ```
 
-Jeu de données de recette (données réalistes anonymisées) :
-
-```bash
-docker compose -f docker-compose.preprod.yml --env-file .env.preprod run --rm migrate node prisma/seed-recette.js
-```
+Les seeds de recette sont désormais réservés à une base locale dédiée avec confirmation explicite. Ils refusent la configuration de préproduction ci-dessus ; ne pas y réintroduire la commande historique qui effaçait la base. Les données sont fictives et saisonnières. Voir [les jeux de démonstration](contrats/jeux-demo.md) pour les cibles admises et leur validation isolée. Aucun chargement de données en préproduction distante n'est validé par ce lot.
 
 Vérification :
 
@@ -196,6 +218,7 @@ curl -s http://127.0.0.1:3000/health && curl -so /dev/null -w '%{http_code}\n' h
 cd ~/apps/equime-prod
 cp .env.prod.example .env.prod && chmod 600 .env.prod
 $EDITOR .env.prod
+# Provisionner le compte PostgreSQL de l’API selon la section 3.5 avant le démarrage complet.
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 curl -s http://127.0.0.1:3001/health && curl -so /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/
 ```
@@ -205,10 +228,7 @@ manuellement (§ 6).
 
 ### 4.3 Migrations
 
-Le service `migrate` (cible `api-build`, qui embarque le CLI Prisma retiré de
-l'image de runtime par `--omit=dev`) joue `prisma migrate deploy` avant le
-démarrage de l'API, via `depends_on: condition: service_completed_successfully`.
-Aucune action manuelle n'est requise à chaque déploiement.
+Le service `migrate` (cible `api-build`) vérifie les deux connexions et les attributs du rôle API, exécute `prisma migrate deploy`, puis applique et contrôle les droits PostgreSQL. L’API attend la réussite du service (`condition: service_completed_successfully`). Un échec de validation du rôle ou de ses permissions bloque ce démarrage. Une fois le rôle provisionné, cette vérification se répète automatiquement à chaque exécution du service de migration. [ADR 067](adr/067-separation-roles-postgresql.md)
 
 ---
 
@@ -251,7 +271,8 @@ equime.fr, www.equime.fr {
 		reverse_proxy 127.0.0.1:3001
 	}
 
-	handle /health {
+	@health path /health /health/*
+	handle @health {
 		reverse_proxy 127.0.0.1:3001
 	}
 
@@ -261,6 +282,12 @@ equime.fr, www.equime.fr {
 
 	log {
 		output file /var/log/caddy/equime-prod.log
+		format filter {
+			request>uri query {
+				delete token
+			}
+			request>headers>Referer delete
+		}
 	}
 }
 
@@ -271,7 +298,7 @@ preprod.equime.fr {
 	# Seuls les documents HTML sont proteges. Les exclusions ne sont pas
 	# facultatives (voir 5.1) : la liste couvre l'API, le build Vite et
 	# apps/web/public/, qui ne contient que images/.
-	@ui not path /api/* /health /assets/* /images/*
+	@ui not path /api/* /health /health/* /assets/* /images/*
 	basic_auth @ui {
 		recette <hash bcrypt>
 	}
@@ -288,7 +315,12 @@ preprod.equime.fr {
 	}
 
 	handle /api/* {
-		reverse_proxy 127.0.0.1:3000
+		reverse_proxy 127.0.0.1:3002
+	}
+
+	@health path /health /health/*
+	handle @health {
+		reverse_proxy 127.0.0.1:3002
 	}
 
 	handle {
@@ -297,12 +329,19 @@ preprod.equime.fr {
 
 	log {
 		output file /var/log/caddy/equime-preprod.log
+		format filter {
+			request>uri query {
+				delete token
+			}
+			request>headers>Referer delete
+		}
 	}
 }
 ```
 
 Notes :
 
+- Le filtre Caddy supprime le paramètre `token` de l’URI journalisée et écarte `Referer`. Le nginx de l’image journalise le chemin original sans sa query string ni `Referer`. Les nouveaux liens utilisent un fragment, que le navigateur conserve côté client. Vérifier les journaux réellement collectés à l’aide du parcours de recette. [Filtre Caddy](https://caddyserver.com/docs/caddyfile/directives/log#filter) · [Recette de réception](cahier-de-recette.md#réception-des-e-mails-en-préproduction-hors-ci)
 - `max_size 8MB` reproduit le `client_max_body_size 8m` des confs nginx
   (upload des documents cavaliers).
 - CSP, X-Frame-Options et Referrer-Policy ne sont **pas** redéfinis ici :
@@ -411,16 +450,19 @@ une chaîne de proxys trop longue : vérifier que Caddy pointe bien sur
 
 ### Déployer
 
-```bash
-# Préproduction (develop)
-cd ~/apps/equime-preprod && git pull
-docker compose -f docker-compose.preprod.yml --env-file .env.preprod build --pull
-docker compose -f docker-compose.preprod.yml --env-file .env.preprod up -d
+Le SHA complet doit provenir d'un pipeline validé. Le workflow transmet `github.sha`, pas la tête actuelle de la branche. `prepare-deployment.sh` exige un checkout propre, prend un verrou `flock`, récupère ce commit et passe en HEAD détachée avant le script de déploiement. Bash, Git et `flock` doivent être disponibles sur le VPS. Les fichiers `.env.*` restent locaux et ignorés par Git. Les commandes suivantes sont une procédure opérateur ; elles ne sont pas exécutées par la fiabilisation locale.
 
-# Production (main) — sauvegarde préalable obligatoire
-cd ~/apps/equime-prod && ~/backups/equime-backup.sh && git pull
-docker compose -f docker-compose.prod.yml --env-file .env.prod build --pull
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+```bash
+# Remplacer par le SHA complet d'un pipeline validé (40 caractères hexadécimaux).
+SHA_DEPLOIEMENT="<SHA complet testé>"
+
+# Préproduction : dossier configuré dans le workflow
+cd /apps/projects/equime-preprod
+bash scripts/prepare-deployment.sh preprod "$SHA_DEPLOIEMENT" "$PWD"
+
+# Production : le script effectue la sauvegarde préalable avant reconstruction.
+cd /apps/projects/equime-prod
+bash scripts/prepare-deployment.sh prod "$SHA_DEPLOIEMENT" "$PWD"
 ```
 
 `build --pull` récupère la dernière version des images de base (`node:22-alpine`,
@@ -428,6 +470,10 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 publiés depuis ne sont jamais intégrés (`docs/veille-securite.md`).
 
 ### Superviser
+
+À l'arrêt, `/health/ready` devient 503 et expose `draining: true`. Les dépendances non sondées sont `unknown`. Le point d'entrée attend HTTP et tâches de fond, ferme Prisma/Redis, puis termine. Le garde-fou interne est de dix secondes ; `stop_grace_period: 15s` laisse une marge dans Compose préproduction/production. Les signaux répétés ne relancent pas le nettoyage. Voir [ADR 033](adr/033-arret-et-retrait-readiness.md) pour les preuves locales et les limites Docker.
+
+`/health` vérifie la vie du processus. Pour la disponibilité métier de base, utiliser `/health/ready` : 200 exige PostgreSQL et Redis disponibles, sinon 503. Les sondes sont bornées à 500 ms et partagées, avec cache interne d'une seconde et `Cache-Control: no-store`. Le script de déploiement et les healthchecks API Compose utilisent cette route ; le démarrage du web attend l'API healthy. Cela ne prouve pas la réussite des migrations ou d'un paiement distant. Voir [ADR 032](adr/032-readiness-des-dependances.md).
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod ps
@@ -437,48 +483,101 @@ docker image prune -af     # nettoyage, sans toucher aux volumes
 
 ### Sauvegardes (RGPD — art. 32, intégrité et disponibilité)
 
-`~/backups/equime-backup.sh` :
+Le script est **versionné** : `scripts/backup-instance.sh` sauvegarde n'importe
+quelle instance (une par club, ADR 010) à partir de son compose et de son `.env`.
+
+| Élément | Détail |
+|---|---|
+| Base | `pg_dump --no-owner --no-acl` compressé, intégrité vérifiée (`gzip -t`) |
+| Fichiers | licences et photos de chevaux, lus dans un conteneur éphémère de la même image avec les volumes API en lecture seule (aucun nom de volume codé en dur) |
+| Contrôle | empreintes `sha256` de chaque archive |
+| Emplacement | `~/backups/<projet compose>/` par défaut ; `BACKUP_DIRECTORY` ou argument explicite ; fichiers privés, préparation dans un sous-dossier privé de cette destination |
+| Publication | secondes + suffixe unique ; liens physiques exclusifs sans remplacement ; manifeste publié en dernier |
+| Rotation | 14 jours par défaut (`BACKUP_RETENTION_DAYS`, entier de 1 à 3650) ; anciennes paires complètes du projet, après réussite locale et éventuelle copie distante |
+| Hors VPS | optionnel : `BACKUP_RCLONE_REMOTE` (remote rclone de type *crypt* → archives chiffrées) |
+
+Le déploiement de production l'appelle avant toute reconstruction et s'arrête
+s'il échoue. Depuis l'[ADR 060](adr/060-maintenance-des-sauvegardes.md), chaque capture impose une **maintenance planifiée** : arrêt propre de l'API et des tâches, copie base/fichiers, puis reprise du même conteneur et readiness avant publication. Les consultations API sont aussi indisponibles pendant cette fenêtre ; le transfert distant commence après reprise. L'arrêt doit être normal (code 0, sans OOM), sinon aucune capture n'est publiée. Le healthcheck du service API est requis.
+
+Exemple de planification quotidienne, à annoncer au club, et de test de restauration hebdomadaire ; ces lignes ne sont pas installées par cet audit :
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-DATE=$(date +%F_%H%M)
-DEST="$HOME/backups"
-cd /apps/projects/equime-prod
-
-# On n'utilise pas `source .env.prod` : les valeurs non quotées contenant des
-# espaces (CLUB_ADDRESS...) sont interprétées comme des commandes par le shell.
-POSTGRES_USER=$(grep -E '^POSTGRES_USER=' .env.prod | cut -d= -f2-)
-POSTGRES_DB=$(grep -E '^POSTGRES_DB=' .env.prod | cut -d= -f2-)
-
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
-  pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$DEST/equime_db_$DATE.sql.gz"
-
-docker run --rm -v equime-prod_uploads-prod-data:/data:ro -v "$DEST":/backup alpine \
-  tar czf "/backup/equime_uploads_$DATE.tar.gz" -C /data .
-
-find "$DEST" -name 'equime_*.gz' -mtime +14 -delete
+crontab -e
+# 0 3 * * *  cd /apps/projects/equime-prod && bash scripts/backup-instance.sh docker-compose.prod.yml .env.prod >> ~/backups/backup.log 2>&1
+# 30 3 * * 1 cd /apps/projects/equime-prod && bash scripts/restore-check.sh docker-compose.prod.yml .env.prod >> ~/backups/restore-check.log 2>&1
 ```
 
-```bash
-chmod +x ~/backups/equime-backup.sh
-crontab -e   # 0 3 * * * /home/<user>/backups/equime-backup.sh >> /home/<user>/backups/equime-backup.log 2>&1
+`scripts/restore-check.sh` exige désormais la paire SQL/fichiers et son manifeste SHA-256, vérifie gzip, refuse les chemins et types d'uploads dangereux, puis restaure dans une base issue de `template0` et un répertoire temporaires. `psql -X`/`ON_ERROR_STOP` et les comptages séquentiels propagent les erreurs. Le contrôle vérifie les tables clés et l'état des migrations, affiche les comptes actuels à titre indicatif et ne réussit qu'après nettoyage. Aucune écriture de restauration n'est dirigée vers la base en service ; le rôle utilisé doit toutefois avoir CREATE/DROP DATABASE. Les dumps SQL doivent être de confiance.
+
+L'exercice du 16 octobre 2026 utilise les vrais outils avec une fixture locale isolée, compare neuf tables métier plus les migrations, le schéma et deux fichiers, puis refuse un SQL sans schéma et une archive altérée. Le transport Compose est adapté à deux conteneurs de recette, pas à une production. Voir [ADR 057](adr/057-restauration-verifiee-base-et-fichiers.md). Les résultats historiques du 23 septembre ne remplacent pas cette preuve sur le schéma courant.
+
+Pour reproduire localement, après préparation de la base dédiée avec les migrations courantes et sans recette API/navigateur concurrente : `rtk npm run test:isolated:restoration`. Le harnais refuse une base occupée ou une cible autre que le conteneur de recette attendu. Bash/GNU tar/gzip/sha256sum sont nécessaires ; Git Bash est utilisé sous Windows. Le rapport est écrit dans `test-results/restoration/latest.json` uniquement après réussite et nettoyage.
+
+Pour exercer aussi la reprise de l’API, construire les deux images de recette à partir de la révision à vérifier. Le mode complet utilise l’image locale `rclone/rclone:1.76.0` pour chiffrer et relire la paire dans un répertoire temporaire. Il contrôle l’empreinte des images et crée une base et un volume dédiés à la reprise.
+
+```powershell
+rtk proxy docker build --load --target prod -f apps/api/Dockerfile -t equime-cda-api:local .
+rtk proxy docker build --load --target api-build -f apps/api/Dockerfile -t equime-cda-migrate:local .
+rtk proxy npm run test:isolated:restoration -- --api-recovery
 ```
 
-Les archives doivent être **externalisées** hors du VPS (`scp`), et une
-restauration testée au moins une fois : une sauvegarde jamais restaurée n'est
-pas une sauvegarde.
+Le job E2E de GitHub Actions reconstruit ces images et exécute ce mode complet avant les jobs de déploiement. Le rapport du job porte le SHA fourni par GitHub et les empreintes des images et du lockfile contrôlés. Il est publié sous `restoration-isolated-<SHA>` après l’exercice. La procédure locale peut réutiliser l’image rclone déjà disponible.
+
+L'[ADR 058](adr/058-publication-des-sauvegardes.md) apporte les préparations et noms distincts et la publication du manifeste en dernier après contrôles communs avec le lecteur. Son exercice historique lançait deux producteurs simultanés. L'ADR 060 refuse désormais le second pendant la maintenance pour empêcher une reprise prématurée de l'API. Les captures successives conservent leurs noms distincts. La recherche automatique ignore les SQL sans paire publiée ; les anciens noms à la minute restent lus. Un échec de production ne laisse pas de paire annoncée complète ; un échec distant conserve la paire locale et empêche la rotation.
+
+`BACKUP_DIRECTORY` est une variable de processus commune aux deux scripts, pas une valeur automatiquement lue dans le `.env` passé à Compose. Un argument de destination au producteur ou une archive explicite au lecteur reste prioritaire. Les fichiers sont préparés dans la destination afin que les liens physiques restent sur le même système de fichiers ; les outils/options GNU et ce support sont nécessaires. En cas de copie distante configurée, SQL et fichiers sont envoyés par `rclone copyto --immutable`, puis le manifeste. La recette avec rclone réel vérifie cet ordre, le chiffrement, le téléchargement et la restauration sur une destination locale isolée. La configuration du fournisseur cible reste à valider. [Recette de copie chiffrée](preuves/2026-11-12-copie-chiffree/README.md)
+
+Le dump SQL et le tar sont pris séparément. L’API reste arrêtée entre ces captures. Le verrou par projet et compte utilise un répertoire privé (`BACKUP_LOCK_DIRECTORY`, sinon `$XDG_STATE_HOME/equime-backups` ou `~/.local/state/equime-backups`) commun à toutes les destinations et à tous les lanceurs du même projet. Pendant la fenêtre, suspendre les déploiements, migrations et autres écrivains qui accèdent directement à la base. Les appels Docker n’ont pas de délai global. Les recettes locales du 12 novembre couvrent une écriture HTTP en cours et le remplacement d’une photo sur un volume nommé. Les durées de maintenance et de reprise restent à mesurer sur l’instance cible. [Écriture HTTP](preuves/2026-11-12-sauvegarde-ecriture/README.md) · [Remplacement de photo](preuves/2026-11-12-sauvegarde-photo/README.md)
+
+Après SIGKILL/coupure, un verrou, une préparation cachée ou des fichiers sans manifeste peuvent subsister. Ne pas purger un verrou sur son seul âge ou PID : vérifier les processus de l'hôte, l'identité et l'état du service API et l'absence de capture active ; reprendre le service et contrôler sa readiness avant retrait du seul verrou abandonné identifié. La reprise après coupure, la copie hors site et la restauration sur serveur neuf restent à exercer. Le script ne répare pas ces interruptions automatiquement.
+
+**À faire avant un club réel** : externaliser les archives hors du VPS. Un
+incendie de datacenter ou une compromission du VPS détruirait aussi les
+sauvegardes locales. Piste retenue : OVH Object Storage + remote rclone *crypt*,
+puis `BACKUP_RCLONE_REMOTE=equime-crypt:` dans la crontab.
 
 ### Restaurer
 
+#### Récupérer une paire depuis le stockage hors site
+
+Depuis l’hôte de recette ou de reprise, charger la configuration rclone de secours qui donne accès au préfixe en lecture et contient les paramètres du remote `crypt`. Conserver cette configuration et sa clé séparément du VPS sauvegardé. La configuration rclone qui contient les mots de passe obscurcis doit être protégée comme un secret. [Documentation rclone crypt](https://rclone.org/crypt/)
+
+Lister les manifestes du projet dans une session Bash dédiée.
+
 ```bash
-cd /apps/projects/equime-prod
-POSTGRES_USER=$(grep -E '^POSTGRES_USER=' .env.prod | cut -d= -f2-)
-POSTGRES_DB=$(grep -E '^POSTGRES_DB=' .env.prod | cut -d= -f2-)
-gunzip -c ~/backups/equime_db_<date>.sql.gz | \
-  docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+set -euo pipefail
+remote='equime-crypt:'
+project='<nom Compose du projet sauvegardé>'
+prefix="${remote%/}/$project"
+rclone lsf --files-only --max-depth 1 "$prefix" --include '*.sha256'
 ```
+
+Dans la même session, renseigner l’horodatage et le suffixe du manifeste choisi. Récupérer le manifeste et les deux archives associées dans un répertoire privé neuf.
+
+```bash
+stamp='<horodatage et suffixe du manifeste choisi>'
+umask 077
+staging="$(mktemp -d)"
+manifest="${project}_${stamp}.sha256"
+database="${project}_db_${stamp}.sql.gz"
+uploads="${project}_uploads_${stamp}.tar.gz"
+for name in "$manifest" "$database" "$uploads"; do
+  rclone copyto --immutable "$prefix/$name" "$staging/$name"
+done
+
+# Cible de recette isolée. Le nom Compose doit correspondre au projet sauvegardé.
+bash scripts/restore-check.sh '<compose de recette>' '<env de recette>' "$staging/$database"
+```
+
+Le contrôle vérifie les empreintes et les archives avant de restaurer dans une base temporaire. Il faut ensuite retirer le répertoire privé selon la procédure de conservation du club. Pour mesurer le délai de reprise, relever le début de la récupération, la fin de la validation des archives, la disponibilité de l’API restaurée et la réussite des parcours prioritaires. Comparer ce délai à l’objectif convenu pour le club.
+
+#### Reprendre le service
+
+La commande de contrôle ci-dessus crée puis supprime une cible de vérification ; elle ne bascule pas l'application. Pour une reprise réelle, préparer une **nouvelle base vide issue de `template0`** et un **stockage d'uploads neuf**, avec les rôles/extensions nécessaires, plutôt que rejouer le dump dans une base déjà peuplée ou fusionner les fichiers avec le volume actif. Vérifier d'abord la provenance, la paire et les empreintes ; rejouer le SQL avec `psql -X -v ON_ERROR_STOP=1`, puis extraire les fichiers contrôlés. Les options sont décrites dans la [documentation PostgreSQL 17](https://www.postgresql.org/docs/17/backup-dump.html).
+
+Les sauvegardes produites avec `--no-acl` omettent les droits spécifiques à l’instance. Provisionner le compte API de la cible, puis exécuter son service `migrate` avec le propriétaire avant de démarrer l’API. Pour une archive plus ancienne, vérifier au préalable les rôles éventuellement référencés par ses commandes `GRANT` et `REVOKE`.
+
+Avant bascule, comparer les données attendues, les relations et les fichiers, démarrer la révision applicative compatible en environnement séparé et exécuter la recette. Prévoir le maintien de la source, la fenêtre sans écritures, les paramètres et secrets ainsi que le retour arrière avant toute modification de configuration ou trafic. La recette locale du 7 décembre a restauré une nouvelle base et un nouveau volume, appliqué les permissions du rôle API, puis vérifié la connexion, la lecture de la photo restaurée et un nouveau téléversement. La bascule, la reprise sur l’hôte cible et ses mesures restent à exercer. [Rapport de reprise applicative](preuves/2026-12-07-reprise-applicative/README.md)
 
 ### Durcissement de l'hôte
 
@@ -508,8 +607,7 @@ sudo systemctl restart ssh   # vérifier la reconnexion dans un second terminal 
 - **`.dockerignore` : les motifs non préfixés ne matchent que la racine.**
   `.env` seul laissait passer `apps/api/.env` dans les images ; les variantes
   `**/.env` sont indispensables.
-- **`environment:` prime sur `env_file:`** dans Compose : `DATABASE_URL`
-  reconstruite dans le compose l'emporte toujours sur celle d'un `.env`.
+- **Deux URL de base en préproduction et production.** Compose injecte l’URL propriétaire dans `migrate` et `DATABASE_APP_URL` dans `api` sous le nom `DATABASE_URL`.
 
 ---
 
@@ -519,7 +617,7 @@ Variables dans `.env.preprod` / `.env.prod` (voir `.env.*.example`) :
 
 | Variable | Exemple | Rôle |
 |---|---|---|
-| `STRIPE_SECRET_KEY` | `sk_test_…` ou `sk_live_…` | API Stripe |
+| `STRIPE_SECRET_KEY` | `sk_test_…` en préproduction, `sk_live_…` en production | API Stripe |
 | `STRIPE_WEBHOOK_SECRET` | `whsec_…` | Signature des webhooks |
 | `STRIPE_CURRENCY` | `eur` | Devise Checkout |
 | `APP_URL` | URL du front | `success_url` / `cancel_url` |
@@ -548,18 +646,14 @@ Sous bash / Git Bash, `--events a,b` sans guillemets fonctionne aussi.
 
 Carte test : `4242 4242 4242 4242`, date future, CVC quelconque.
 
-**Filet de sécurité** : au retour Checkout (`?paid=1`), le front appelle
-`POST /api/v1/client/invoices/:id/confirm-checkout`, qui interroge Stripe
-(`sessions.retrieve`) et marque la facture payée si `payment_status === paid`
-(idempotent avec le webhook).
+Au retour Checkout, le front appelle `POST /api/v1/client/invoices/:id/confirm-checkout` pour une facture ou `POST /api/v1/client/invoices/:id/installments/:installmentId/confirm-checkout` pour une échéance. L’API interroge Stripe et applique les mêmes contrôles de règlement que lors de la livraison d’un événement. Le règlement reste unique si les deux chemins s’exécutent. Après expiration du délai de confirmation côté famille, le bouton **Vérifier le règlement** permet de consulter à nouveau son état.
 
 ### Préprod / prod (Dashboard)
 
-1. Developers → Webhooks → Add endpoint  
-   `https://preprod.equime.fr/api/v1/webhooks/stripe` (ou domaine prod).
-2. Événements : `checkout.session.completed`, `checkout.session.async_payment_succeeded`.
-3. Copier le signing secret → `STRIPE_WEBHOOK_SECRET`.
-4. **Go-live** : remplacer `sk_test_` / `whsec_` test par les clés **live** dans `.env` uniquement (même code, ADR 008). Redémarrer l’API.
+1. Dans Stripe Workbench, créer une destination pour `https://<hôte-de-préproduction>/api/v1/webhooks/stripe` dans l’environnement de test. Utiliser une destination dédiée dans l’environnement live pour une mise en service autorisée.
+2. Sélectionner `checkout.session.completed`, `checkout.session.async_payment_succeeded` et `checkout.session.async_payment_failed`. Pour un compte configuré par `STRIPE_CONNECTED_ACCOUNT_ID`, choisir les événements des comptes connectés.
+3. Renseigner `STRIPE_WEBHOOK_SECRET` avec le secret de signature de cette destination. Le Compose de préproduction refuse les clés API live. En production, renseigner la clé API et le secret de signature live dans l’environnement de production.
+4. En préproduction, suivre la recette de livraison et de règlement sur la révision candidate. [Cahier de recette](cahier-de-recette.md#recette-manuelle-stripe-hors-ci) · [Configuration des destinations Stripe](https://docs.stripe.com/webhooks)
 
 Sans `STRIPE_SECRET_KEY`, le paiement simulé reste actif uniquement si `NODE_ENV` est `development` ou `test` (CI Playwright).
 
@@ -583,6 +677,19 @@ cours/événement, absence, abonnement, reset mot de passe, newsletter) partent
 via SendGrid. `MAIL_FROM` doit être un domaine/adresse **authentifié** dans
 SendGrid ; une adresse fictive du type `no-reply@equime.local` est refusée
 par les FAI.
+
+Les e-mails d’émission, de relance et de règlement de facture sont traités en arrière-plan. Sur un environnement `NODE_ENV=production` sans clé, la cloche continue de fonctionner et les demandes d’e-mail restent en attente jusqu’à leur expiration de sept jours. Le mode développement simule la transmission. [ADR 068](adr/068-avis-financiers-durables.md)
+
+En cas d’incident, vérifier les journaux applicatifs pour `Avis financier non transmis` et observer l’état global de la file depuis la base de l’instance. Cette lecture ne révèle ni le destinataire ni le texte des avis.
+
+```sql
+SELECT count(*) FILTER (WHERE "failedAt" IS NULL) AS en_attente,
+       min("createdAt") FILTER (WHERE "failedAt" IS NULL) AS plus_ancien,
+       count(*) FILTER (WHERE "failedAt" IS NOT NULL) AS en_echec
+FROM billing_emails;
+```
+
+Après restauration, les demandes sauvegardées redeviennent traitables. Contrôler la file et l’historique du fournisseur avant de réactiver les envois sur la cible, notamment si la source a continué à transmettre après la sauvegarde.
 
 ---
 
@@ -611,6 +718,37 @@ lieu (clés Stripe `sk_live_`), cette exception ne s'applique plus** : passer
 Une variable absente n'empêche pas le démarrage : la page affiche « non renseigné par
 l'éditeur de l'instance ».
 
+## 9quinquies. Mise en service d'un club pilote (ADR 010)
+
+Variables supplémentaires, toutes facultatives (valeurs par défaut sûres) :
+
+| Variable | Défaut | Club pilote |
+|---|---|---|
+| `CLUB_VAT_RATE_BP` | `0` (non assujetti) | `550` pour 5,5 %, `2000` pour 20 % |
+| `CLUB_VAT_NUMBER` | vide | numéro de TVA intracommunautaire si assujetti |
+| `CLUB_VAT_EXEMPTION_MENTION` | `TVA non applicable, article 293 B du CGI` | mention adaptée au régime du club |
+| `STRIPE_CONNECTED_ACCOUNT_ID` | vide (compte Stripe direct) | `acct_…` du club |
+| `STRIPE_APPLICATION_FEE_BPS` | `0` | commission de la plateforme, en points de base |
+
+**Stripe Connect, pas à pas** (tableau de bord Stripe de la plateforme) :
+
+1. *Connect → Comptes → Créer* : compte avec accès au tableau de bord Stripe
+   complet ; envoyer le lien d'inscription au club, qui renseigne lui-même son
+   identité et son IBAN (aucune donnée bancaire ne transite par Equime).
+2. Reporter l'identifiant `acct_…` dans `STRIPE_CONNECTED_ACCOUNT_ID`.
+3. *Développeurs → Webhooks → Ajouter* : URL
+   `https://<instance>/api/v1/webhooks/stripe`, **événements des comptes connectés**,
+   types `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `checkout.session.async_payment_failed` ; son secret `whsec_…` va dans
+   `STRIPE_WEBHOOK_SECRET`.
+4. `STRIPE_SECRET_KEY` reste la clé de **la plateforme** : chaque appel porte
+   l'en-tête `Stripe-Account` du club, et l'API ignore les événements des autres
+   comptes connectés (un endpoint Connect les reçoit tous).
+
+**Premier démarrage après la mise à jour** : l'API supprime d'elle-même le dossier
+`uploads/riders/medical_certificate` (certificats médicaux antérieurs à la
+minimisation) et le journalise une fois.
+
 ---
 
 ## 10. Déploiement continu (GitHub Actions)
@@ -624,8 +762,8 @@ soit verte. Ils se connectent en SSH et exécutent `scripts/deploy-vps.sh`,
 qui reconstruit les images, attend le health check de l'API **et** du front,
 et échoue en affichant les logs si le service ne répond pas.
 
-La production est sauvegardée avant toute reconstruction ; le script refuse
-de déployer si `~/backups/equime-backup.sh` est absent.
+La production est sauvegardée avant toute reconstruction par
+`scripts/backup-instance.sh` ; un échec de sauvegarde annule le déploiement.
 
 ### 10.1 Clé de déploiement (sur le VPS)
 
@@ -688,13 +826,18 @@ avoir à se connecter au VPS.
 
 ### 10.5 Limites connues
 
-- Les images sont **construites sur le VPS**. Le build consomme CPU et RAM
-  pendant deux à quatre minutes ; sur une machine partagée avec d'autres
-  applications, c'est perceptible. Construire les images dans la CI et les
+- Les images sont **construites sur le VPS**. Le coût CPU/RAM et la durée réelle
+  restent à mesurer. Construire les images dans la CI et les
   pousser vers un registre supprimerait cette charge, au prix d'un registre à
   héberger.
-- La synchronisation utilise `git pull --ff-only` : un déploiement échoue —
-  volontairement — si le checkout du VPS a divergé. Ces deux dossiers ne
-  doivent jamais être modifiés à la main, `.env.*` excepté.
-- Il n'y a pas de rollback automatique. En cas d'échec après bascule :
-  `git reset --hard <sha précédent>` puis relancer `scripts/deploy-vps.sh`.
+- La préparation récupère le SHA testé et garde le checkout en HEAD détachée.
+  Une modification locale ou un autre déploiement en cours bloque la préparation.
+  Le helper est envoyé par SSH depuis le checkout du pipeline ; il peut donc préparer
+  un serveur dont la version précédente ne possédait pas encore ce helper.
+- Il n'y a pas de rollback automatique. Un retour à un SHA antérieur doit passer
+  par la même préparation et être validé avec les migrations déjà appliquées.
+  Revenir au code précédent ne restaure pas automatiquement la base. La restauration
+  de sauvegarde nécessite une procédure distincte et vérifiée.
+- Le SHA exact du code ne garantit pas des images identiques à celles de la CI :
+  la reconstruction et `--pull` sur le serveur restent utilisés. Les tests locaux
+  simulent Git/Docker/curl/flock ; SSH n'est pas exécuté et aucun déploiement ni verrou Linux réel n'est validé ici.

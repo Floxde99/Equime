@@ -6,19 +6,22 @@ import { NOTIFICATION_TYPES } from '@equime/shared';
 
 import { env, isSimulatedPaymentAllowed } from '../config/env.js';
 import { AppError } from '../lib/appError.js';
+import { buildInvoicesCsv } from '../lib/invoiceCsv.js';
+import { captureInvoiceIdentity, clubIssuer } from '../lib/invoiceIdentity.js';
 import { buildInvoicePdf, invoicePdfFilename } from '../lib/invoicePdf.js';
 import { logger } from '../lib/logger.js';
-import { buildSimpleNotificationEmail, escapeHtml } from '../lib/mailer.js';
 import { prisma } from '../lib/prisma.js';
+import { splitVatIncluded } from '../lib/vat.js';
 
-import { dispatchNotification } from './notificationService.js';
-import { applyBestDiscount } from './pricing.js';
+import { lockInvoiceRecipient, recordBillingNotification } from './billingNotifications.js';
+import { financialSnapshot, recordFinancialEvent } from './financialJournal.js';
+import { nextInvoiceNumber } from './invoiceNumber.js';
+import { listPublicSeasons } from './seasonService.js';
 
 const PLAN_SELECT = {
   id: true,
   name: true,
   description: true,
-  priceCents: true,
   sessionsPerWeek: true,
   active: true,
   createdAt: true,
@@ -41,23 +44,40 @@ const INVOICE_SELECT = {
   number: true,
   status: true,
   issuedAt: true,
+  billingIdentity: true,
   dueAt: true,
   totalCents: true,
+  vatRateBp: true,
+  vatCents: true,
   paidAt: true,
   stripeCheckoutSessionId: true,
   stripePaymentIntentId: true,
+  stripePaymentFailedAt: true,
+  refund: { select: { amountCents: true, occurredOn: true, reference: true } },
   createdAt: true,
   updatedAt: true,
   family: {
     select: {
       id: true,
       userId: true,
-      user: { select: { firstName: true, lastName: true, email: true } },
+      user: {
+        select: {
+          firstName: true,
+          lastName: true,
+          email: true,
+          address: true,
+          billingAddressOpposed: true,
+        },
+      },
     },
   },
   items: {
     select: { id: true, label: true, quantity: true, unitCents: true, totalCents: true },
     orderBy: { createdAt: 'asc' },
+  },
+  installments: {
+    select: { id: true, dueOn: true, amountCents: true, paidAt: true, stripePaymentFailedAt: true },
+    orderBy: { dueOn: 'asc' },
   },
 };
 
@@ -80,8 +100,51 @@ export async function updateSubscriptionPlan(planId, input) {
 
 export async function deleteSubscriptionPlan(planId) {
   const families = await prisma.family.count({ where: { subscriptionPlanId: planId } });
+  const offers = await prisma.seasonOffer.count({ where: { planId } });
+  if (offers)
+    throw AppError.conflict(
+      'Cette formule est liée à des tarifs saisonniers ; désactivez-la plutôt que de la supprimer'
+    );
   if (families > 0) throw AppError.conflict('Impossible de supprimer une formule déjà attribuée');
   await prisma.subscriptionPlan.delete({ where: { id: planId } });
+}
+
+/** Catalogue des offres publiées, avec leur engagement explicite par cavalier. */
+export async function listActivePublicPlans() {
+  const seasons = await listPublicSeasons();
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
+  const plans = new Map();
+  for (const season of seasons) {
+    for (const offer of season.offers) {
+      const term = offer.period
+        ? season.terms.find((item) => item.position === offer.period)
+        : null;
+      const startsOn = term?.startOn ?? season.startOn;
+      const endsOn = term?.endOn ?? season.endOn;
+      if (endsOn < today) continue;
+      const plan = plans.get(offer.planId) ?? {
+        id: offer.plan.id,
+        name: offer.plan.name,
+        description: offer.plan.description,
+        sessionsPerWeek: offer.plan.sessionsPerWeek,
+        offers: [],
+      };
+      plan.offers.push({
+        id: offer.id,
+        seasonId: season.id,
+        seasonName: season.name,
+        period: offer.period,
+        startsOn,
+        endsOn,
+        expiresOn: season.endOn,
+        priceCents: offer.priceCents,
+        sessionCount: offer.sessionCount,
+        paymentCounts: offer.period ? [1] : [3, 10],
+      });
+      plans.set(offer.planId, plan);
+    }
+  }
+  return [...plans.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }
 
 export function listDiscountRules() {
@@ -104,90 +167,47 @@ export async function deleteDiscountRule(ruleId) {
   await prisma.discountRule.delete({ where: { id: ruleId } });
 }
 
-async function nextInvoiceNumber(tx) {
-  const year = new Date().getUTCFullYear();
-  const prefix = `FAC-${year}-`;
-  const latest = await tx.invoice.findFirst({
-    where: { number: { startsWith: prefix } },
-    orderBy: { number: 'desc' },
-    select: { number: true },
-  });
-  const lastCounter = latest ? Number.parseInt(latest.number.slice(prefix.length), 10) : 0;
-  return `${prefix}${String(lastCounter + 1).padStart(4, '0')}`;
+/**
+ * TVA figée au moment de l'émission : une facture émise ne change plus, même si
+ * le taux configuré de l'instance évolue ensuite (ADR 010).
+ * @param {number} totalCents Montant TTC
+ */
+function vatAtIssue(totalCents) {
+  const vatRateBp = env.CLUB_VAT_RATE_BP;
+  return { vatRateBp, vatCents: splitVatIncluded(totalCents, vatRateBp).vatCents };
 }
 
-async function buildInvoiceItems(tx, familyId, subscriptionPlanId, manualItems) {
-  if (manualItems?.length) {
-    return manualItems.map((item) => ({
+export async function createInvoice(input) {
+  return prisma.$transaction(async (tx) => {
+    if (!input.items?.length)
+      throw AppError.badRequest('Ajoutez au moins une prestation explicite');
+    const family = await tx.family.findUnique({
+      where: { id: input.familyId },
+      select: { id: true },
+    });
+    if (!family) throw AppError.notFound('Famille introuvable');
+    const items = input.items.map((item) => ({
       label: item.label,
       quantity: item.quantity,
       unitCents: item.unitCents,
       totalCents: item.quantity * item.unitCents,
     }));
-  }
-
-  const family = await tx.family.findUnique({
-    where: { id: familyId },
-    include: {
-      riders: { select: { id: true } },
-      subscriptionPlan: { select: PLAN_SELECT },
-    },
-  });
-  if (!family) throw AppError.notFound('Famille introuvable');
-
-  const plan = subscriptionPlanId
-    ? await tx.subscriptionPlan.findUnique({
-        where: { id: subscriptionPlanId },
-        select: PLAN_SELECT,
-      })
-    : family.subscriptionPlan;
-  if (!plan) {
-    throw AppError.badRequest("Aucune formule d'abonnement n'est associée à cette famille");
-  }
-
-  const rules = await tx.discountRule.findMany({ select: RULE_SELECT });
-  const pricing = applyBestDiscount({
-    basePriceCents: plan.priceCents,
-    riderCount: family.riders.length,
-    rules,
-  });
-
-  const items = [
-    {
-      label: `Abonnement ${plan.name}`,
-      quantity: 1,
-      unitCents: plan.priceCents,
-      totalCents: plan.priceCents,
-    },
-  ];
-
-  if (pricing.discountCents > 0 && pricing.appliedRule) {
-    items.push({
-      label: `Réduction ${pricing.appliedRule.label} (${pricing.appliedRule.percentage}%)`,
-      quantity: 1,
-      unitCents: -pricing.discountCents,
-      totalCents: -pricing.discountCents,
-    });
-  }
-
-  return items;
-}
-
-/**
- * @param {{ familyId: string, subscriptionPlanId?: string, dueAt?: Date, items?: Array<{ label: string, quantity: number, unitCents: number }> }} input
- */
-export async function createInvoice(input) {
-  return prisma.$transaction(async (tx) => {
-    const items = await buildInvoiceItems(
-      tx,
-      input.familyId,
-      input.subscriptionPlanId,
-      input.items
-    );
     const totalCents = Math.max(
       0,
       items.reduce((sum, item) => sum + item.totalCents, 0)
     );
+    if (
+      !Number.isSafeInteger(totalCents) ||
+      totalCents > 2147483647 ||
+      items.some(
+        (item) =>
+          !Number.isInteger(item.quantity) ||
+          item.quantity < 1 ||
+          !Number.isInteger(item.unitCents) ||
+          item.unitCents < 0
+      )
+    )
+      throw AppError.badRequest('Le montant ou la quantité de la prestation est invalide');
 
     return tx.invoice.create({
       data: {
@@ -210,52 +230,6 @@ export function listAdminInvoices() {
   return prisma.invoice.findMany({ select: INVOICE_SELECT, orderBy: [{ createdAt: 'desc' }] });
 }
 
-/**
- * Bornes du mois calendaire local (évite les doublons de facture d'abonnement).
- * @param {Date} [now]
- * @returns {{ periodStart: Date, periodEnd: Date }}
- */
-function calendarMonthRange(now = new Date()) {
-  const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  return { periodStart, periodEnd };
-}
-
-/**
- * Génère une facture d'abonnement (brouillon) pour chaque famille ayant une
- * formule, si aucune facture n'existe déjà sur le mois calendaire en cours
- * (Excel 12.1 — génération batch, sans cron).
- *
- * @returns {Promise<{ invoices: object[], createdCount: number, skippedCount: number }>}
- */
-export async function generateSubscriptionInvoices() {
-  const { periodStart, periodEnd } = calendarMonthRange();
-  const families = await prisma.family.findMany({
-    where: { subscriptionPlanId: { not: null } },
-    select: { id: true },
-  });
-
-  /** @type {object[]} */
-  const invoices = [];
-  let skippedCount = 0;
-
-  for (const family of families) {
-    const existing = await prisma.invoice.count({
-      where: {
-        familyId: family.id,
-        createdAt: { gte: periodStart, lt: periodEnd },
-      },
-    });
-    if (existing > 0) {
-      skippedCount += 1;
-      continue;
-    }
-    invoices.push(await createInvoice({ familyId: family.id }));
-  }
-
-  return { invoices, createdCount: invoices.length, skippedCount };
-}
-
 /** Statuts visibles côté client — les brouillons restent internes à l'admin. */
 const CLIENT_INVOICE_STATUSES = ['sent', 'paid', 'overdue'];
 
@@ -269,8 +243,8 @@ export async function listFamilyInvoices(userId) {
   });
 }
 
-async function getInvoiceOrThrow(invoiceId) {
-  const invoice = await prisma.invoice.findUnique({
+async function getInvoiceOrThrow(invoiceId, db = prisma) {
+  const invoice = await db.invoice.findUnique({
     where: { id: invoiceId },
     select: INVOICE_SELECT,
   });
@@ -304,89 +278,89 @@ export async function getClientInvoice(userId, invoiceId) {
   return getInvoiceForClient(userId, invoiceId);
 }
 
-export async function sendInvoice(invoiceId) {
-  const current = await getInvoiceOrThrow(invoiceId);
-  if (current.status !== 'draft') {
-    throw AppError.badRequest('Seule une facture brouillon peut être envoyée');
-  }
-
-  const invoice = await prisma.invoice.update({
-    where: { id: invoiceId },
-    data: {
-      status: 'sent',
-      issuedAt: new Date(),
-    },
-    select: INVOICE_SELECT,
+export async function sendInvoice(invoiceId, actorId) {
+  return prisma.$transaction(async (tx) => {
+    await lockInvoiceRecipient(tx, invoiceId);
+    await tx.$queryRaw`SELECT id FROM "invoices" WHERE id = ${invoiceId} FOR UPDATE`;
+    const current = await getInvoiceOrThrow(invoiceId, tx);
+    if (current.status !== 'draft')
+      throw AppError.badRequest('Seule une facture brouillon peut être envoyée');
+    if (current.issuedAt) throw AppError.conflict('Cette facture possède déjà une date d’émission');
+    const issuedAt = new Date();
+    const updated = await tx.invoice.update({
+      where: { id: invoiceId },
+      data: {
+        status: current.totalCents === 0 ? 'paid' : 'sent',
+        issuedAt,
+        billingIdentity: await captureInvoiceIdentity(tx, current.family.id, issuedAt),
+        paidAt: current.totalCents === 0 ? issuedAt : null,
+        ...vatAtIssue(current.totalCents),
+      },
+      select: INVOICE_SELECT,
+    });
+    await recordFinancialEvent(tx, {
+      invoiceId,
+      kind: 'issued',
+      context: actorId ? { source: 'staff', actorId } : undefined,
+      before: financialSnapshot(current),
+      after: financialSnapshot(updated),
+    });
+    await recordInvoiceIssued(tx, updated);
+    return updated;
   });
-
-  await dispatchNotification({
-    userId: invoice.family.userId,
-    type: NOTIFICATION_TYPES.INVOICE_CREATED,
-    title: 'Nouvelle facture disponible',
-    body: `La facture ${invoice.number} est maintenant envoyée.`,
-    linkUrl: '/app/factures',
-    email: {
-      subject: `Equime — Facture ${invoice.number} disponible`,
-      text: [
-        `Bonjour ${invoice.family.user.firstName},`,
-        '',
-        `La facture ${invoice.number} est maintenant disponible dans votre espace Equime.`,
-        `Montant : ${(invoice.totalCents / 100).toFixed(2)} €.`,
-      ].join('\n'),
-      html: [
-        `<p>Bonjour ${escapeHtml(invoice.family.user.firstName)},</p>`,
-        `<p>La facture <strong>${escapeHtml(invoice.number)}</strong> est maintenant disponible dans votre espace Equime.</p>`,
-        `<p>Montant : ${(invoice.totalCents / 100).toFixed(2)} €</p>`,
-      ].join('\n'),
-    },
-  });
-  return invoice;
 }
 
-export async function remindInvoice(invoiceId) {
-  const current = await getInvoiceOrThrow(invoiceId);
-  if (current.status !== 'sent' && current.status !== 'overdue') {
-    throw AppError.badRequest('Seule une facture envoyée ou en retard peut être relancée');
-  }
-
-  const invoice = await prisma.invoice.update({
-    where: { id: invoiceId },
-    data: {
-      status: 'overdue',
-    },
-    select: INVOICE_SELECT,
+export async function remindInvoice(invoiceId, actorId) {
+  return prisma.$transaction(async (tx) => {
+    await lockInvoiceRecipient(tx, invoiceId);
+    await tx.$queryRaw`SELECT id FROM "invoices" WHERE id = ${invoiceId} FOR UPDATE`;
+    const current = await getInvoiceOrThrow(invoiceId, tx);
+    if (!['sent', 'overdue'].includes(current.status))
+      throw AppError.badRequest('Seule une facture envoyée ou en retard peut être relancée');
+    const today = new Date(
+      new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }) + 'T00:00:00Z'
+    );
+    const updated = await tx.invoice.update({
+      where: { id: invoiceId },
+      data: { status: current.dueAt && current.dueAt < today ? 'overdue' : current.status },
+      select: INVOICE_SELECT,
+    });
+    if (updated.status !== current.status) {
+      await recordFinancialEvent(tx, {
+        invoiceId,
+        kind: 'overdue',
+        context: actorId ? { source: 'staff', actorId } : undefined,
+        before: financialSnapshot(current),
+        after: financialSnapshot(updated),
+      });
+    }
+    await recordBillingNotification(tx, {
+      invoiceId,
+      userId: updated.family.userId,
+      type: NOTIFICATION_TYPES.INVOICE_REMINDER,
+      body: `La facture ${updated.number} est toujours impayée.`,
+    });
+    return updated;
   });
-
-  await dispatchNotification({
-    userId: invoice.family.userId,
-    type: NOTIFICATION_TYPES.INVOICE_REMINDER,
-    title: 'Relance de facture',
-    body: `La facture ${invoice.number} est toujours impayée.`,
-    linkUrl: '/app/factures',
-    email: {
-      subject: `Equime — Relance facture ${invoice.number}`,
-      text: [
-        `Bonjour ${invoice.family.user.firstName},`,
-        '',
-        `La facture ${invoice.number} reste impayée.`,
-        'Merci de régulariser la situation depuis votre espace client.',
-      ].join('\n'),
-      html: [
-        `<p>Bonjour ${escapeHtml(invoice.family.user.firstName)},</p>`,
-        `<p>La facture <strong>${escapeHtml(invoice.number)}</strong> reste impayée.</p>`,
-        '<p>Merci de régulariser la situation depuis votre espace client.</p>',
-      ].join('\n'),
-    },
-  });
-  return invoice;
 }
 
-function clubIssuer() {
+/**
+ * Export comptable CSV des factures émises sur une période (bornes incluses) —
+ * brouillons exclus : ils n'ont ni date d'émission ni valeur comptable.
+ * @param {{ from: Date, to: Date }} period Jours UTC
+ * @returns {Promise<{ csv: string, filename: string }>}
+ */
+export async function exportInvoicesCsv({ from, to }) {
+  const end = new Date(to.getTime() + 24 * 60 * 60 * 1000);
+  const invoices = await prisma.invoice.findMany({
+    where: { status: { not: 'draft' }, issuedAt: { gte: from, lt: end } },
+    select: INVOICE_SELECT,
+    orderBy: [{ issuedAt: 'asc' }, { number: 'asc' }],
+  });
+  const day = (/** @type {Date} */ d) => d.toISOString().slice(0, 10);
   return {
-    name: env.CLUB_NAME,
-    address: env.CLUB_ADDRESS,
-    phone: env.CLUB_PHONE,
-    email: env.CLUB_EMAIL,
+    csv: buildInvoicesCsv(invoices),
+    filename: `factures-${day(from)}-${day(to)}.csv`,
   };
 }
 
@@ -416,160 +390,6 @@ export async function getClientInvoicePdf(userId, invoiceId) {
   return { buffer, filename: invoicePdfFilename(invoice.number) };
 }
 
-const PUBLIC_PLAN_SELECT = {
-  id: true,
-  name: true,
-  description: true,
-  priceCents: true,
-  sessionsPerWeek: true,
-};
-
-const FAMILY_SUBSCRIPTION_SELECT = {
-  id: true,
-  userId: true,
-  sessionQuota: true,
-  subscriptionPlanId: true,
-  subscriptionPlan: { select: PLAN_SELECT },
-};
-
-/**
- * Quota mensuel initial : séances par semaine × 4 (Excel 8.2, aligné sur le seed).
- * @param {number} sessionsPerWeek
- */
-export function monthlySessionQuota(sessionsPerWeek) {
-  return sessionsPerWeek * 4;
-}
-
-/**
- * Formules actives pour la vitrine et le compte famille (Excel 1.2 / 8.2).
- */
-export function listActivePublicPlans() {
-  return prisma.subscriptionPlan.findMany({
-    where: { active: true },
-    select: PUBLIC_PLAN_SELECT,
-    orderBy: { priceCents: 'asc' },
-  });
-}
-
-/**
- * Abonnement de la famille du client connecté.
- * @param {string} userId
- */
-export async function getFamilySubscription(userId) {
-  const family = await prisma.family.findUnique({
-    where: { userId },
-    select: FAMILY_SUBSCRIPTION_SELECT,
-  });
-  if (!family) throw AppError.forbidden('Aucune famille associée à ce compte');
-  return family;
-}
-
-/**
- * Première souscription client : uniquement si `subscriptionPlanId` est null.
- * @param {string} userId
- * @param {string} planId
- */
-export async function subscribeFamilyPlan(userId, planId) {
-  const family = await prisma.family.findUnique({ where: { userId } });
-  if (!family) throw AppError.forbidden('Aucune famille associée à ce compte');
-  if (family.subscriptionPlanId) {
-    throw AppError.conflict(
-      'Une formule est déjà associée à votre famille. Pour la modifier, contactez le secrétariat.'
-    );
-  }
-
-  const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
-  if (!plan || !plan.active) throw AppError.notFound('Formule introuvable');
-
-  const quota = monthlySessionQuota(plan.sessionsPerWeek);
-  const result = await prisma.family.updateMany({
-    where: { id: family.id, subscriptionPlanId: null },
-    data: { subscriptionPlanId: plan.id, sessionQuota: quota },
-  });
-  if (result.count === 0) {
-    throw AppError.conflict(
-      'Une formule est déjà associée à votre famille. Pour la modifier, contactez le secrétariat.'
-    );
-  }
-
-  const updated = await prisma.family.findUniqueOrThrow({
-    where: { id: family.id },
-    select: FAMILY_SUBSCRIPTION_SELECT,
-  });
-
-  const user = await prisma.user.findUniqueOrThrow({
-    where: { id: userId },
-    select: { firstName: true },
-  });
-
-  await dispatchNotification({
-    userId,
-    type: NOTIFICATION_TYPES.SUBSCRIPTION_CONFIRMED,
-    title: 'Formule enregistrée',
-    body: `Votre famille est abonnée à la formule ${plan.name}.`,
-    linkUrl: '/app/compte',
-    email: buildSimpleNotificationEmail({
-      firstName: user.firstName,
-      subject: `Equime — Formule confirmée : ${plan.name}`,
-      paragraphs: [
-        `Votre famille est abonnée à la formule ${plan.name}.`,
-        'Vous pouvez consulter votre abonnement depuis votre espace client.',
-      ],
-      ctaUrl: `${env.APP_URL}/app/compte`,
-      ctaLabel: 'Voir mon compte',
-    }),
-  });
-
-  return updated;
-}
-
-/**
- * Changement de formule par l'admin : réinitialise le quota sur le nouveau plan.
- * @param {string} familyId
- * @param {string} planId
- */
-export async function adminChangeFamilySubscription(familyId, planId) {
-  const family = await prisma.family.findUnique({ where: { id: familyId } });
-  if (!family) throw AppError.notFound('Famille introuvable');
-
-  const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
-  if (!plan) throw AppError.notFound('Formule introuvable');
-
-  const updated = await prisma.family.update({
-    where: { id: family.id },
-    data: {
-      subscriptionPlanId: plan.id,
-      sessionQuota: monthlySessionQuota(plan.sessionsPerWeek),
-    },
-    select: FAMILY_SUBSCRIPTION_SELECT,
-  });
-
-  const user = await prisma.user.findUniqueOrThrow({
-    where: { id: family.userId },
-    select: { firstName: true },
-  });
-
-  await dispatchNotification({
-    userId: family.userId,
-    type: NOTIFICATION_TYPES.SUBSCRIPTION_CONFIRMED,
-    title: 'Formule mise à jour',
-    body: `Votre formule d'abonnement est désormais ${plan.name}.`,
-    linkUrl: '/app/compte',
-    email: buildSimpleNotificationEmail({
-      firstName: user.firstName,
-      subject: `Equime — Formule mise à jour : ${plan.name}`,
-      paragraphs: [
-        `Votre formule d'abonnement est désormais ${plan.name}.`,
-        'Vous pouvez consulter votre abonnement depuis votre espace client.',
-      ],
-      ctaUrl: `${env.APP_URL}/app/compte`,
-      ctaLabel: 'Voir mon compte',
-    }),
-  });
-
-  return updated;
-}
-
 /**
  * Facture envoyée à l’inscription d’un stage tarifé (Excel 12.1).
  * Idempotente via `InvoiceItem.eventRegistrationId` unique.
@@ -584,10 +404,13 @@ export async function adminChangeFamilySubscription(familyId, planId) {
  * }} input
  * @returns {Promise<object | null>}
  */
-export async function createSentInvoiceForEventRegistration(input) {
+export async function createSentInvoiceForEventRegistration(
+  input,
+  { transaction = null, context } = {}
+) {
   if (!input.priceCents || input.priceCents <= 0) return null;
 
-  const existingItem = await prisma.invoiceItem.findUnique({
+  const existingItem = await (transaction ?? prisma).invoiceItem.findUnique({
     where: { eventRegistrationId: input.registrationId },
     select: { invoice: { select: INVOICE_SELECT } },
   });
@@ -596,15 +419,18 @@ export async function createSentInvoiceForEventRegistration(input) {
   /** @type {object | null} */
   let invoice = null;
   try {
-    invoice = await prisma.$transaction(async (tx) => {
-      return tx.invoice.create({
+    const create = async (tx) => {
+      const issuedAt = new Date();
+      const created = await tx.invoice.create({
         data: {
           familyId: input.familyId,
           number: await nextInvoiceNumber(tx),
           status: 'sent',
-          issuedAt: new Date(),
+          issuedAt,
+          billingIdentity: await captureInvoiceIdentity(tx, input.familyId, issuedAt),
           dueAt: input.dueAt ?? null,
           totalCents: input.priceCents,
+          ...vatAtIssue(input.priceCents),
           items: {
             create: [
               {
@@ -619,40 +445,40 @@ export async function createSentInvoiceForEventRegistration(input) {
         },
         select: INVOICE_SELECT,
       });
-    });
+      await recordFinancialEvent(tx, {
+        invoiceId: created.id,
+        kind: 'issued',
+        context,
+        after: financialSnapshot(created, {
+          registration: { id: input.registrationId, status: input.registrationStatus ?? null },
+        }),
+      });
+      await recordInvoiceIssued(tx, created);
+      return created;
+    };
+    invoice = transaction ? await create(transaction) : await prisma.$transaction(create);
   } catch (err) {
+    if (transaction) throw err;
     if (err?.code === 'P2002') {
       const item = await prisma.invoiceItem.findUnique({
         where: { eventRegistrationId: input.registrationId },
         select: { invoice: { select: INVOICE_SELECT } },
       });
-      return item?.invoice ?? null;
+      if (item) return item.invoice;
     }
     throw err;
   }
 
-  await dispatchNotification({
+  return invoice;
+}
+
+function recordInvoiceIssued(tx, invoice) {
+  return recordBillingNotification(tx, {
+    invoiceId: invoice.id,
     userId: invoice.family.userId,
     type: NOTIFICATION_TYPES.INVOICE_CREATED,
-    title: 'Nouvelle facture disponible',
     body: `La facture ${invoice.number} est maintenant envoyée.`,
-    linkUrl: '/app/factures',
-    email: {
-      subject: `Equime — Facture ${invoice.number} disponible`,
-      text: [
-        `Bonjour ${invoice.family.user.firstName},`,
-        '',
-        `La facture ${invoice.number} est maintenant disponible dans votre espace Equime.`,
-        `Montant : ${(invoice.totalCents / 100).toFixed(2)} €.`,
-      ].join('\n'),
-      html: [
-        `<p>Bonjour ${escapeHtml(invoice.family.user.firstName)},</p>`,
-        `<p>La facture <strong>${escapeHtml(invoice.number)}</strong> est maintenant disponible dans votre espace Equime.</p>`,
-        `<p>Montant : ${(invoice.totalCents / 100).toFixed(2)} €</p>`,
-      ].join('\n'),
-    },
   });
-  return invoice;
 }
 
 /**
@@ -662,7 +488,7 @@ export async function createSentInvoiceForEventRegistration(input) {
  * seul l'appel qui l'effectue notifie.
  *
  * @param {string} invoiceId
- * @param {{ paymentIntentId?: string | null }} [extras]
+ * @param {{ paymentIntentId?: string | null, context?: { source: string, actorId?: string } }} [extras]
  * @returns {Promise<object>}
  */
 export async function markInvoicePaidFromPayment(invoiceId, extras = {}) {
@@ -675,12 +501,39 @@ export async function markInvoicePaidFromPayment(invoiceId, extras = {}) {
     data.stripePaymentIntentId = extras.paymentIntentId;
   }
 
-  const { count } = await prisma.invoice.updateMany({
-    where: { id: invoiceId, status: { in: ['sent', 'overdue'] } },
-    data,
+  const invoice = await prisma.$transaction(async (tx) => {
+    await lockInvoiceRecipient(tx, invoiceId);
+    await tx.$queryRaw`SELECT id FROM "invoices" WHERE id = ${invoiceId} FOR UPDATE`;
+    if (await tx.invoiceInstallment.count({ where: { invoiceId } })) {
+      throw AppError.badRequest('Réglez cette facture suivant son échéancier');
+    }
+    const current = await tx.invoice.findUnique({ where: { id: invoiceId } });
+    const result = await tx.invoice.updateMany({
+      where: { id: invoiceId, status: { in: ['sent', 'overdue'] } },
+      data,
+    });
+    if (result.count) {
+      await recordFinancialEvent(tx, {
+        invoiceId,
+        kind: current.totalCents > 0 ? 'payment_recorded' : 'closed_without_payment',
+        context: extras.context,
+        amountCents: current.totalCents > 0 ? current.totalCents : null,
+        before: financialSnapshot(current),
+        after: financialSnapshot({ ...current, ...data }),
+      });
+      const updated = await getInvoiceOrThrow(invoiceId, tx);
+      await recordBillingNotification(tx, {
+        invoiceId,
+        userId: updated.family.userId,
+        type: NOTIFICATION_TYPES.PAYMENT_CONFIRMED,
+        body: `Le paiement de la facture ${updated.number} a bien été enregistré.`,
+      });
+      return updated;
+    }
+    return null;
   });
 
-  if (count === 0) {
+  if (!invoice) {
     const current = await getInvoiceOrThrow(invoiceId);
     if (current.status !== 'paid') {
       throw AppError.badRequest('Cette facture ne peut pas être payée');
@@ -695,30 +548,6 @@ export async function markInvoicePaidFromPayment(invoiceId, extras = {}) {
     return current;
   }
 
-  const invoice = await prisma.invoice.findUniqueOrThrow({
-    where: { id: invoiceId },
-    select: INVOICE_SELECT,
-  });
-
-  await dispatchNotification({
-    userId: invoice.family.userId,
-    type: NOTIFICATION_TYPES.PAYMENT_CONFIRMED,
-    title: 'Paiement confirmé',
-    body: `Le paiement de la facture ${invoice.number} a bien été enregistré.`,
-    linkUrl: '/app/factures',
-    email: {
-      subject: `Equime — Paiement confirmé ${invoice.number}`,
-      text: [
-        'Bonjour,',
-        '',
-        `Le paiement de la facture ${invoice.number} a bien été enregistré.`,
-      ].join('\n'),
-      html: [
-        '<p>Bonjour,</p>',
-        `<p>Le paiement de la facture <strong>${escapeHtml(invoice.number)}</strong> a bien été enregistré.</p>`,
-      ].join('\n'),
-    },
-  });
   return invoice;
 }
 
@@ -735,10 +564,14 @@ export async function payInvoice(userId, invoiceId) {
   }
 
   const current = await getInvoiceForClient(userId, invoiceId);
+  if (current.installments.length)
+    throw AppError.badRequest('Réglez cette facture suivant son échéancier');
   if (current.status === 'paid') return current;
   if (current.status !== 'sent' && current.status !== 'overdue') {
     throw AppError.badRequest('Cette facture ne peut pas être payée');
   }
 
-  return markInvoicePaidFromPayment(invoiceId);
+  return markInvoicePaidFromPayment(invoiceId, {
+    context: { source: 'simulation', actorId: userId },
+  });
 }

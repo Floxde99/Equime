@@ -32,6 +32,9 @@
   --color-danger: #c94c4c;
   --color-danger-fg: #ffffff;
   --color-info: #4a8fd4;
+  --color-success-ink: #216143;
+  --color-danger-ink: #a33030;
+  --color-info-ink: #245888;
 
   --font-serif: 'Cormorant Garamond', Georgia, serif;
   --font-display: 'Cormorant Garamond', Georgia, serif;

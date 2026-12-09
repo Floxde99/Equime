@@ -1,5 +1,51 @@
 # UML — Diagramme de classes du domaine
 
+Depuis l'ADR 056, `StripeCheckoutRecovery` rattache une vérification réussie à `StripeCheckoutAttempt` et à son auteur `User`. `paymentService` exige l'acteur authentifié, relit son éligibilité et écrit les effets/journal dans la transaction financière. Le contrôleur ne prend pas l'auteur dans le corps client. La projection d'historique masque les noms des auteurs anonymisés et ne publie pas les paramètres Stripe. Voir [ADR 056](../adr/056-journal-des-verifications-stripe.md).
+
+Depuis l'ADR 055, `StripeCheckoutAttempt` représente une intention Checkout immuable liée à une facture et éventuellement une échéance. `checkoutAttempt` prépare, valide et associe cette intention ; `paymentService` orchestre les deux transactions, le webhook et la reprise explicite par lecture Stripe. Le règlement reste la responsabilité d'`installmentService` ; une tentative seule ne crée ni encaissement ni droit aux séances. Ce modèle persistant ne constitue pas en lui-même une preuve de programmation objet métier. Voir [ADR 055](../adr/055-tentatives-stripe-durables.md).
+
+Depuis l'ADR 050, `eventReadiness` rassemble la validation de l'organisation pour catalogue et opérations. Les services d'inscription et d'attribution relisent cet état à la frontière transactionnelle, sans le stocker comme nouveau booléen métier. Le catalogue public utilise une projection sans les données internes du responsable ; les seeds réutilisent les contrôles de ressources et l'émission transactionnelle de facture. Voir [ADR 050](../adr/050-evenements-prets-et-demonstration.md).
+
+Depuis l'ADR 049, un événement référence facultativement un responsable utilisateur et un espace ; les nouveaux stages exigent les deux. `eventScheduling` contrôle les ressources avec le planning des cours et partage les plages quotidiennes de travail des chevaux. Le moniteur consulte uniquement ses événements ; la notification de réattribution utilise ce responsable actif, avec repli administration. Les historiques inconnus restent distincts d'une définition complète. Voir [ADR 049](../adr/049-ressources-des-stages.md).
+
+Depuis l'ADR 048, le service de statut publie une intention persistante dans la transaction, puis un worker réutilise les services d'attribution sous les verrous métier. `HorseReassignmentTask` est un support technique de reprise, distinct des inscriptions et de leur quota. Le résultat et la notification sont enregistrés ensemble. Le worker attend la transaction engagée à l'arrêt. L'invalidation du cache après commit reste un effet séparé. Voir [ADR 048](../adr/048-reattribution-apres-indisponibilite.md).
+
+Depuis l'ADR 047, `Cheval.chargeHebdo` représente une valeur calculée pour la semaine locale considérée depuis ses affectations datées, pas le compteur SQL historique. Le contrôle d'une proposition répartie sur plusieurs semaines vérifie chacune séparément. Voir [ADR 047](../adr/047-charge-des-chevaux-par-semaine.md).
+
+## Extension du 14 octobre 2026 — objet valeur d'identité de facture
+
+```mermaid
+classDiagram
+    class InvoiceIdentity {
+        -Object value
+        +constructor(value)
+        +capture(recipient, issuer, issuedAt)$ InvoiceIdentity
+        +toJSON() Object
+    }
+    Invoice "1" *-- "0..1" InvoiceIdentity : identité à émission
+```
+
+Cette classe réelle de `packages/shared/src/invoiceIdentity.js` valide le format et encapsule l'identité par champ privé `#value` et copies défensives. La composition désigne le document JSON persisté, réhydraté à la lecture ; Prisma ne persiste pas une instance JavaScript. Les services transactionnels orchestrent l'émission, l'objet valeur protège son propre état. Il complète le modèle historique de services ci-dessous et constitue une preuve POO métier partielle, sans garantir la compétence CDA complète. Voir [ADR 043](../adr/043-identite-figee-des-factures.md).
+
+## Extension du 13 octobre 2026 — remboursement de stage
+
+```mermaid
+classDiagram
+    class InvoiceRefund {
+        +String id
+        +String invoiceId
+        +Int amountCents
+        +Date occurredOn
+        +String reference
+        +String recordedById
+        +DateTime createdAt
+    }
+    Invoice "1" --> "0..1" InvoiceRefund : conserve
+    User "1" --> "0..*" InvoiceRefund : consigne
+```
+
+`eventService.recordStageRefund` enregistre une opération déjà réalisée, sous verrou événement puis facture. La facture initiale reste payée ; une réinscription après remboursement produit une autre facture. Ce diagramme complète le modèle historique ci-dessous sans prétendre que toutes ses opérations anciennes sont encore actuelles. Voir [ADR 024](../adr/024-registre-des-remboursements-manuels.md).
+
 > Livrable Phase 1, **aligné sur le code livré** (Phase 7). Vue objet du domaine métier
 > (indépendante de la persistance — voir `docs/merise/` pour les modèles de données).
 > Les entités ne portent que des **données** ; les comportements sont portés par les
@@ -17,6 +63,7 @@ classDiagram
         +String nom
         +Role rôle
         +Boolean banni
+        +Int versionSession
     }
 
     class Famille {
@@ -27,9 +74,11 @@ classDiagram
     class Cavalier {
         +String id
         +String prénom
-        +Date dateNaissance
+        +Date? dateNaissance
         +NiveauCavalier niveau
         +StatutDocument certificatMédical
+        +Date? déclarationMédicaleLe
+        +Date? certificatMédicalExpireLe
         +StatutDocument licence
         +String? numéroLicence
     }
@@ -86,6 +135,7 @@ classDiagram
         +TypeÉvénement type
         +Int prixCentimes
         +Int capacité
+        +PlageHoraire[] dailyWorkPeriods
     }
 
     class InscriptionÉvénement {

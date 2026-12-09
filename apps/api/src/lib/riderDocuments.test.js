@@ -1,7 +1,8 @@
+import { isDocumentExpired } from '@equime/shared';
 import { describe, expect, it } from 'vitest';
 
 import { AppError } from './appError.js';
-import { assertRiderDocumentsApproved, isDocumentExpired } from './riderDocuments.js';
+import { assertRiderDocumentsApproved } from './riderDocuments.js';
 
 const approved = {
   medicalCertificateStatus: 'approved',
@@ -15,10 +16,16 @@ describe('isDocumentExpired', () => {
     ).toBe(true);
   });
 
-  it('accepte une date d’expiration égale à aujourd’hui', () => {
-    expect(
-      isDocumentExpired(new Date('2026-08-18T00:00:00.000Z'), new Date('2026-08-18T23:00:00.000Z'))
-    ).toBe(false);
+  it.each([
+    ['2026-08-18', '2026-08-18T21:59:59.999Z', '2026-08-18T22:00:00.000Z'],
+    ['2026-12-31', '2026-12-31T22:59:59.999Z', '2026-12-31T23:00:00.000Z'],
+  ])('expire la date civile %s à minuit à Marseille', (date, before, after) => {
+    expect(isDocumentExpired(date, new Date(before))).toBe(false);
+    expect(isDocumentExpired(date, new Date(after))).toBe(true);
+
+    const rider = { ...approved, licenseExpiresAt: new Date(date) };
+    expect(() => assertRiderDocumentsApproved(rider, new Date(before))).not.toThrow();
+    expect(() => assertRiderDocumentsApproved(rider, new Date(after))).toThrow(AppError);
   });
 
   it('ignore une date absente', () => {

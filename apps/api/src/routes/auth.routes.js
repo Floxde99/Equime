@@ -3,6 +3,8 @@
  * Routes /api/v1/auth — chaque route sensible cumule rate limiting Redis
  * et validation Zod avant d'atteindre le contrôleur.
  */
+import { createHash } from 'node:crypto';
+
 import {
   deleteAccountSchema,
   forgotPasswordSchema,
@@ -61,6 +63,13 @@ router.post(
   '/forgot-password',
   rateLimit({ keyPrefix: 'forgot', max: 5, windowSec: 3600, failClosed: true }),
   validate(forgotPasswordSchema),
+  rateLimit({
+    keyPrefix: 'forgot-account',
+    max: 5,
+    windowSec: 3600,
+    failClosed: true,
+    keyFrom: (req) => createHash('sha256').update(req.body.email).digest('hex'),
+  }),
   authController.forgotPassword
 );
 

@@ -10,8 +10,11 @@ import { env } from '../config/env.js';
 
 import { logger } from './logger.js';
 
+/** @typedef {{ to: string, subject: string, text: string, html: string, trackingSettings?: import('@sendgrid/mail').MailDataRequired['trackingSettings'] }} TransactionalEmail */
+
 if (env.SENDGRID_API_KEY) {
   sgMail.setApiKey(env.SENDGRID_API_KEY);
+  sgMail.setTimeout(5000);
 }
 
 /**
@@ -63,18 +66,23 @@ export function buildSimpleNotificationEmail({ firstName, subject, paragraphs, c
 }
 
 /**
- * @param {{ to: string, subject: string, text: string, html: string }} message
+ * @param {TransactionalEmail} message
  */
-export async function sendTransactionalEmail(message) {
+export async function sendTransactionalEmailOrThrow(message) {
   if (!env.SENDGRID_API_KEY) {
-    logger.info({ to: message.to, subject: message.subject }, '[mailer] email simulé (dev)');
+    logger.info('[mailer] email simulé (dev)');
     return;
   }
+  await sgMail.send({ ...message, from: env.MAIL_FROM });
+}
+
+/** @param {TransactionalEmail} message */
+export async function sendTransactionalEmail(message) {
   try {
-    await sgMail.send({ ...message, from: env.MAIL_FROM });
+    await sendTransactionalEmailOrThrow(message);
   } catch (err) {
     // Un échec d'email ne doit jamais faire échouer la requête HTTP appelante
-    logger.error({ err, to: message.to }, "[mailer] échec d'envoi");
+    logger.error({ status: err?.code }, "[mailer] échec d'envoi");
   }
 }
 
@@ -88,6 +96,10 @@ export async function sendPasswordResetEmail({ to, firstName, resetUrl }) {
   await sendTransactionalEmail({
     to,
     subject: 'Equime — Réinitialisation de votre mot de passe',
+    trackingSettings: {
+      clickTracking: { enable: false, enableText: false },
+      openTracking: { enable: false },
+    },
     text: [
       `Bonjour ${firstName},`,
       '',

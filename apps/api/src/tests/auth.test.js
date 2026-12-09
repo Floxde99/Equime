@@ -3,18 +3,68 @@
  * Couvre le cahier de tests T-1.1 à T-1.8 et les scénarios de sécurité
  * (rotation, réutilisation, blacklist, bannissement, rate limiting).
  */
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+import { updateMeSchema } from '@equime/shared';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../app.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
-import { banUser } from '../services/authService.js';
-import { hashToken } from '../services/tokenService.js';
+import { resolveStoredFilePath } from '../lib/uploads.js';
+import { anonymizeAccount, banUser, unbanUser } from '../services/authService.js';
+import { declareMedicalCertificate } from '../services/riderService.js';
+import { hashToken, issueTokenPair, revokeAllUserTokens } from '../services/tokenService.js';
 
 import { refreshCookieOf, registerPayload, resetAuthTables, resetRateLimits } from './helpers.js';
 
 const app = createApp();
+
+it.each(['famille', 'admin'])(
+  'accepte les coordonnées vidées par le formulaire puis sérialisées : %s',
+  async (actor) => {
+    const reg = await request(app).post('/api/v1/auth/register').send(registerPayload());
+    const userId = reg.body.user.id;
+    await prisma.user.update({
+      where: { id: userId },
+      data: { phone: '0600000000', address: 'Adresse entièrement fictive' },
+    });
+    let token = reg.body.accessToken;
+    let url = '/api/v1/auth/me';
+    if (actor === 'admin') {
+      const admin = await prisma.user.create({
+        data: {
+          email: 'profile-roundtrip-admin@test.fr',
+          firstName: 'Admin',
+          lastName: 'Fictif',
+          role: 'admin',
+          passwordHash: (await prisma.user.findUniqueOrThrow({ where: { id: userId } }))
+            .passwordHash,
+        },
+      });
+      token = (await issueTokenPair(admin)).accessToken;
+      url = `/api/v1/admin/members/${userId}`;
+    }
+    const body = JSON.parse(
+      JSON.stringify(
+        updateMeSchema.parse({
+          firstName: 'Profil',
+          lastName: 'Fictif',
+          phone: '',
+          address: '',
+        })
+      )
+    );
+    const result = await request(app).patch(url).set('Authorization', `Bearer ${token}`).send(body);
+    expect(result.status).toBe(200);
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(stored.phone).toBeNull();
+    expect(stored.address).toBeNull();
+    expect(stored.firstName).toBe('Profil');
+  }
+);
 
 beforeEach(async () => {
   await resetAuthTables();
@@ -145,6 +195,27 @@ describe('POST /api/v1/auth/login', () => {
 // Routes protégées : requireAuth + requireRole (T-1.7, T-1.8)
 // ---------------------------------------------------------------------------
 describe('Routes protégées', () => {
+  it('lever une suspension autorise une nouvelle session sans réactiver les anciennes', async () => {
+    const reg = await request(app)
+      .post('/api/v1/auth/register')
+      .send(registerPayload())
+      .expect(201);
+    await banUser(reg.body.user.id);
+    await unbanUser(reg.body.user.id);
+    await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${reg.body.accessToken}`)
+      .expect(401);
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'client@test.fr', password: 'MotDePasse123' })
+      .expect(200);
+    await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${login.body.accessToken}`)
+      .expect(200);
+    await request(app).post('/api/v1/auth/refresh').set('Cookie', refreshCookieOf(reg)).expect(401);
+  });
   it('refuse une requête sans token (401)', async () => {
     const res = await request(app).get('/api/v1/auth/me');
     expect(res.status).toBe(401);
@@ -184,6 +255,21 @@ describe('Routes protégées', () => {
 // POST /api/v1/auth/refresh — rotation et détection de réutilisation (T-1.5)
 // ---------------------------------------------------------------------------
 describe('POST /api/v1/auth/refresh', () => {
+  it('efface immédiatement le cookie révoqué après suspension puis réactivation', async () => {
+    const reg = await request(app).post('/api/v1/auth/register').send(registerPayload());
+    expect(reg.status).toBe(201);
+    const cookie = refreshCookieOf(reg);
+    await banUser(reg.body.user.id);
+    await unbanUser(reg.body.user.id);
+    const refused = await request(app).post('/api/v1/auth/refresh').set('Cookie', cookie);
+    expect(refused.status).toBe(401);
+    expect(refused.body.error.code).not.toBe('REFRESH_RACE');
+    expect(refused.headers['set-cookie']?.join(' ')).toContain('Expires=Thu, 01 Jan 1970');
+    expect(
+      await prisma.refreshToken.count({ where: { userId: reg.body.user.id, revokedAt: null } })
+    ).toBe(0);
+  });
+
   it('sans cookie : 401', async () => {
     const res = await request(app).post('/api/v1/auth/refresh');
     expect(res.status).toBe(401);
@@ -332,6 +418,46 @@ describe('POST /api/v1/auth/refresh', () => {
 // POST /api/v1/auth/logout (T-1.6)
 // ---------------------------------------------------------------------------
 describe('POST /api/v1/auth/logout', () => {
+  it('révoque aussi les access tokens émis avant la rotation du refresh', async () => {
+    const reg = await request(app).post('/api/v1/auth/register').send(registerPayload());
+    const rotated = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', refreshCookieOf(reg));
+    expect(rotated.status).toBe(200);
+
+    await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Authorization', `Bearer ${rotated.body.accessToken}`)
+      .set('Cookie', refreshCookieOf(rotated))
+      .expect(204);
+
+    for (const token of [reg.body.accessToken, rotated.body.accessToken]) {
+      await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`).expect(401);
+    }
+  });
+
+  it('révoque les anciens access tokens du compte sans bloquer une nouvelle connexion', async () => {
+    const payload = registerPayload();
+    const reg = await request(app).post('/api/v1/auth/register').send(payload);
+    const rotated = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', refreshCookieOf(reg));
+    expect(rotated.status).toBe(200);
+
+    await revokeAllUserTokens(reg.body.user.id);
+    for (const token of [reg.body.accessToken, rotated.body.accessToken]) {
+      await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`).expect(401);
+    }
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: payload.email, password: payload.password });
+    expect(login.status).toBe(200);
+    await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${login.body.accessToken}`)
+      .expect(200);
+  });
+
   it("révoque le refresh, blackliste l'access et efface le cookie", async () => {
     const reg = await request(app).post('/api/v1/auth/register').send(registerPayload());
     const cookie = refreshCookieOf(reg);
@@ -440,6 +566,149 @@ describe('POST /api/v1/auth/forgot-password + reset-password', () => {
     expect(second.status).toBe(400);
   });
 
+  it('deux réinitialisations simultanées du même lien ne changent le mot de passe qu’une fois', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: 'client@test.fr' } });
+    const token = 'reset-concurrent-test';
+    await prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + 3600000),
+      },
+    });
+    const passwords = ['NouveauConcurrent123', 'AutreConcurrent123'];
+    const responses = await Promise.all(
+      passwords.map((password) =>
+        request(app).post('/api/v1/auth/reset-password').send({ token, password })
+      )
+    );
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+    const winner = responses.findIndex((response) => response.status === 200);
+    await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: passwords[winner] })
+      .expect(200);
+    await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: user.email, password: passwords[1 - winner] })
+      .expect(401);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).sessionVersion).toBe(
+      1
+    );
+  });
+
+  it('invalide les autres liens déjà demandés lors d’une réinitialisation', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: 'client@test.fr' } });
+    const tokens = ['reset-first-test', 'reset-second-test'];
+    await prisma.passwordResetToken.createMany({
+      data: tokens.map((token) => ({
+        userId: user.id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + 3600000),
+      })),
+    });
+    await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: tokens[0], password: 'NouveauMotDePasse123' })
+      .expect(200);
+    await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: tokens[1], password: 'AncienLienRejoue123' })
+      .expect(400);
+    expect(
+      await prisma.passwordResetToken.count({ where: { userId: user.id, usedAt: null } })
+    ).toBe(0);
+  });
+
+  it('un renouvellement concurrent ne survit pas à la réinitialisation', async () => {
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'client@test.fr', password: 'MotDePasse123' })
+      .expect(200);
+    const token = 'reset-refresh-race-test';
+    await prisma.passwordResetToken.create({
+      data: {
+        userId: login.body.user.id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + 3600000),
+      },
+    });
+    const [reset, refreshed] = await Promise.all([
+      request(app)
+        .post('/api/v1/auth/reset-password')
+        .send({ token, password: 'NouveauMotDePasse123' }),
+      request(app).post('/api/v1/auth/refresh').set('Cookie', refreshCookieOf(login)),
+    ]);
+    expect(reset.status).toBe(200);
+    expect([200, 401]).toContain(refreshed.status);
+    for (const accessToken of [login.body.accessToken, refreshed.body.accessToken].filter(
+      Boolean
+    )) {
+      await request(app)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(401);
+    }
+    expect(
+      await prisma.refreshToken.count({ where: { userId: login.body.user.id, revokedAt: null } })
+    ).toBe(0);
+  });
+
+  it('la révocation globale reste effective après disparition des entrées Redis', async () => {
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'client@test.fr', password: 'MotDePasse123' })
+      .expect(200);
+    await revokeAllUserTokens(login.body.user.id);
+    const keys = await redis.keys('blacklist:*');
+    if (keys.length) await redis.del(...keys);
+    await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${login.body.accessToken}`)
+      .expect(401);
+    const again = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'client@test.fr', password: 'MotDePasse123' })
+      .expect(200);
+    await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${again.body.accessToken}`)
+      .expect(200);
+  });
+
+  it('n’émet pas de session à partir d’un mot de passe validé avant sa modification', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: 'client@test.fr' } });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: 'hash-modifie-test' },
+    });
+    const count = await prisma.refreshToken.count({ where: { userId: user.id } });
+    await expect(
+      issueTokenPair(user, { expectedPasswordHash: user.passwordHash })
+    ).rejects.toMatchObject({ statusCode: 401 });
+    expect(await prisma.refreshToken.count({ where: { userId: user.id } })).toBe(count);
+  });
+
+  it('ne réactive pas un compte suspendu en réinitialisant son mot de passe', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: 'client@test.fr' } });
+    const token = 'reset-banned-test';
+    await prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + 3600000),
+      },
+    });
+    await banUser(user.id);
+    await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token, password: 'NouveauMotDePasse123' })
+      .expect(400);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash).toBe(
+      user.passwordHash
+    );
+  });
+
   it('refuse un token de réinitialisation expiré', async () => {
     const user = await prisma.user.findUnique({ where: { email: 'client@test.fr' } });
     const knownToken = 'token_expire';
@@ -537,8 +806,81 @@ describe('PATCH /api/v1/auth/me', () => {
 // Suppression de compte RGPD (US-1.6)
 // ---------------------------------------------------------------------------
 describe('DELETE /api/v1/auth/me', () => {
-  it('anonymise le compte, révoque les sessions et empêche la reconnexion', async () => {
+  it('une déclaration concurrente ne restaure pas la santé après effacement du compte', async () => {
     const reg = await request(app).post('/api/v1/auth/register').send(registerPayload());
+    const userId = reg.body.user.id;
+    const family = await prisma.family.findUniqueOrThrow({ where: { userId } });
+    const rider = await prisma.rider.create({
+      data: {
+        familyId: family.id,
+        firstName: 'Concurrence',
+        lastName: 'Fictive',
+        birthdate: new Date('2012-01-01'),
+      },
+    });
+    const fields = { expiresAt: new Date('2027-12-31') };
+    const [erasure, declaration] = await Promise.allSettled([
+      anonymizeAccount(userId),
+      declareMedicalCertificate(userId, rider.id, fields),
+    ]);
+    expect(erasure.status).toBe('fulfilled');
+    if (declaration.status === 'rejected') expect(declaration.reason.statusCode).toBe(401);
+    const after = await prisma.rider.findUniqueOrThrow({ where: { id: rider.id } });
+    expect(after.birthdate).toBeNull();
+    expect(after.medicalDeclaredAt).toBeNull();
+    expect(after.medicalCertificateExpiresAt).toBeNull();
+    expect(after.medicalCertificateStatus).toBe('missing');
+    // Simule aussi une requête déjà authentifiée qui n'arrive au service qu'après suppression.
+    await expect(declareMedicalCertificate(userId, rider.id, fields)).rejects.toMatchObject({
+      statusCode: 401,
+    });
+  });
+
+  it('annule tout l’effacement si la révocation persistée échoue dans la transaction', async () => {
+    const reg = await request(app)
+      .post('/api/v1/auth/register')
+      .set('User-Agent', 'Appareil fictif rollback')
+      .send(registerPayload());
+    const userId = reg.body.user.id;
+    const family = await prisma.family.findUniqueOrThrow({ where: { userId } });
+    const birthdate = new Date('2001-02-03');
+    const rider = await prisma.rider.create({
+      data: {
+        familyId: family.id,
+        firstName: 'Avant',
+        lastName: 'Suppression',
+        birthdate,
+        licenseNumber: 'DEMO-ROLLBACK',
+      },
+    });
+    // Échec SQL réel de l'incrément, sans mock ni modification de contrainte.
+    await prisma.user.update({ where: { id: userId }, data: { sessionVersion: 2147483647 } });
+    const relativeFile = `riders/license/rollback-${rider.id}.pdf`;
+    const file = resolveStoredFilePath(relativeFile);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, 'Justificatif entièrement fictif');
+    await prisma.rider.update({ where: { id: rider.id }, data: { licenseUrl: relativeFile } });
+    try {
+      await expect(anonymizeAccount(userId)).rejects.toThrow();
+      expect(await readFile(file, 'utf8')).toBe('Justificatif entièrement fictif');
+    } finally {
+      await unlink(file).catch(() => {});
+    }
+    const unchanged = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(unchanged.email).toBe('client@test.fr');
+    expect(unchanged.anonymizedAt).toBeNull();
+    const riderAfter = await prisma.rider.findUniqueOrThrow({ where: { id: rider.id } });
+    expect(riderAfter.birthdate).toEqual(birthdate);
+    expect(riderAfter.licenseNumber).toBe('DEMO-ROLLBACK');
+    const session = await prisma.refreshToken.findFirstOrThrow({ where: { userId } });
+    expect(session.revokedAt).toBeNull();
+    expect(session.userAgent).toBe('Appareil fictif rollback');
+  });
+  it('anonymise le compte, révoque les sessions et empêche la reconnexion', async () => {
+    const reg = await request(app)
+      .post('/api/v1/auth/register')
+      .set('User-Agent', 'Appareil fictif suppression')
+      .send(registerPayload());
     const userId = reg.body.user.id;
     const family = await prisma.family.findUnique({ where: { userId } });
     const rider = await prisma.rider.create({
@@ -549,6 +891,7 @@ describe('DELETE /api/v1/auth/me', () => {
         birthdate: new Date('2012-01-01'),
         level: 'initiation',
         medicalCertificateStatus: 'approved',
+        licenseNumber: 'DEMO-12345',
       },
     });
     await prisma.invoice.create({
@@ -575,6 +918,16 @@ describe('DELETE /api/v1/auth/me', () => {
 
     const riderAfter = await prisma.rider.findUnique({ where: { id: rider.id } });
     expect(riderAfter.firstName).toBe('Anonyme');
+    expect(riderAfter.birthdate).toBeNull();
+    expect(riderAfter.licenseNumber).toBeNull();
+    expect(user.sessionVersion).toBe(1);
+    const sessions = await prisma.refreshToken.findMany({ where: { userId } });
+    expect(sessions.length).toBeGreaterThan(0);
+    for (const session of sessions) {
+      expect(session.revokedAt).not.toBeNull();
+      expect(session.ip).toBeNull();
+      expect(session.userAgent).toBeNull();
+    }
 
     const invoices = await prisma.invoice.count({ where: { familyId: family.id } });
     expect(invoices).toBe(1);

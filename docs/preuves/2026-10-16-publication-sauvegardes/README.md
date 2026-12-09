@@ -1,0 +1,11 @@
+# Deux sauvegardes simultanées restaurées — 16 octobre 2026
+
+Le [rapport local](rapport-local.json) est copié sans transformation depuis `test-results/restoration/latest.json` après réussite et nettoyage. Les empreintes des quatre scripts sont vérifiées contre les fichiers exécutés. Il ne contient ni dump, ni document personnel, ni secret. Le rapport de l'ADR 057 est conservé séparément comme preuve historique, sans remplacer ses empreintes par celles du nouveau code.
+
+Commande : `rtk npm run test:isolated:restoration`. Exécution réelle : **2026-10-16 14:34:25.923–14:34:54.145 UTC**, **28,222 secondes**. L'horloge du nommage est volontairement gelée sur `2026-10-16_120000` pour les deux producteurs ; les deux suffixes privés doivent les distinguer.
+
+Le harnais utilise PostgreSQL 17 de recette vérifié par labels, tmpfs et port loopback, et un conteneur de fichiers synthétiques sans réseau. Il copie seulement schéma et métadonnées de migration dans sa source temporaire, puis renseigne neuf tables métier et crée deux fichiers synthétiques. Il ne reprend aucune ligne résiduelle d'autres modules. Le transport Compose est adapté aux deux cibles fixes, sans serveur API dans le conteneur de fichiers.
+
+Les deux producteurs sont lancés ensemble. Ils attendent une barrière commune à l'entrée des vrais `pg_dump`. Le parent vérifie l'absence de fichiers finaux puis libère la barrière. Les deux exécutions doivent réussir, produire exactement six fichiers et conserver deux paires distinctes. Les scripts de restauration vérifient chaque paire ; les comparaisons portent sur les données de neuf tables métier plus les 32 migrations, les définitions des contraintes/index/triggers/fonctions et les empreintes des deux fichiers extraits, pour chacune des deux paires.
+
+Le harnais refuse ensuite un SQL de hash correct dépourvu de schéma et un fichier altéré. Il vérifie source inchangée et quatorze compteurs de la base habituelle à zéro, puis supprime bases, conteneur et dossier temporaires avant publication du rapport. Les contrôles de copie distante restent simulés dans `backup.test.mjs` ; ce rapport n'atteste aucun transfert rclone ni reprise applicative. Voir [ADR 058](../../adr/058-publication-des-sauvegardes.md).

@@ -2,27 +2,35 @@
 #
 # Déploiement d'un environnement Equime sur le VPS.
 #
-# Exécuté par la CI via SSH, après un `git pull --ff-only` dans le checkout
-# correspondant. Le script suppose donc que le code est déjà à jour et que le
-# fichier d'environnement (non suivi par git) est présent.
+# Exécuté après prepare-deployment.sh, avec la révision attendue explicite.
+# Le fichier d'environnement non suivi par git doit être présent.
 #
-# Usage : bash scripts/deploy-vps.sh preprod|prod
+# Usage interne : bash scripts/deploy-vps.sh preprod|prod SHA_COMPLET
 #
 set -euo pipefail
 
 ENVIRONMENT="${1:?usage: deploy-vps.sh preprod|prod}"
+EXPECTED_SHA="${2:?SHA testé requis}"
+if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]; then
+  echo "La révision du checkout ne correspond pas au SHA testé : déploiement refusé" >&2
+  exit 1
+fi
+if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+  echo "Checkout modifié : déploiement refusé" >&2
+  exit 1
+fi
 
 case "$ENVIRONMENT" in
   preprod)
     COMPOSE_FILE=docker-compose.preprod.yml
     ENV_FILE=.env.preprod
-    HEALTH_URL=http://127.0.0.1:3002/health
+    HEALTH_URL=http://127.0.0.1:3002/health/ready
     WEB_URL=http://127.0.0.1:8080/
     ;;
   prod)
     COMPOSE_FILE=docker-compose.prod.yml
     ENV_FILE=.env.prod
-    HEALTH_URL=http://127.0.0.1:3001/health
+    HEALTH_URL=http://127.0.0.1:3001/health/ready
     WEB_URL=http://127.0.0.1:8081/
     ;;
   *)
@@ -36,17 +44,20 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet
+
 echo "▸ Déploiement $ENVIRONMENT — $(git rev-parse --short HEAD) ($(git log -1 --format=%s))"
 
 # La production est sauvegardée avant toute reconstruction : c'est le seul
-# moment où l'on peut encore revenir en arrière sans perte de données.
+# moment où l'on peut encore revenir en arrière sans perte de données. Un échec
+# de sauvegarde annule le déploiement (set -e).
 if [ "$ENVIRONMENT" = "prod" ]; then
-  if [ -x "$HOME/backups/equime-backup.sh" ]; then
+  POSTGRES_CONTAINER=$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps --status running -q postgres)
+  if [ -n "$POSTGRES_CONTAINER" ]; then
     echo "▸ Sauvegarde préalable"
-    "$HOME/backups/equime-backup.sh"
+    bash scripts/backup-instance.sh "$COMPOSE_FILE" "$ENV_FILE"
   else
-    echo "Sauvegarde introuvable ($HOME/backups/equime-backup.sh) — déploiement annulé." >&2
-    exit 1
+    echo "▸ Première installation : aucune base en service, rien à sauvegarder"
   fi
 fi
 
@@ -78,7 +89,7 @@ for attempt in $(seq 1 45); do
   sleep 2
 done
 
-echo "Health check en échec sur $HEALTH_URL après 90 s." >&2
+echo "Readiness en échec sur $HEALTH_URL après 45 tentatives (requêtes bornées à 5 s et attente de 2 s)." >&2
 echo "--- 60 dernières lignes du service api ---" >&2
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=60 api >&2 || true
 echo "--- service migrate ---" >&2

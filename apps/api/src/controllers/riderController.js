@@ -38,13 +38,14 @@ export async function uploadDocument(req, res) {
 }
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
+export async function declareMedical(req, res) {
+  const rider = await riderService.declareMedicalCertificate(req.user.id, req.params.id, req.body);
+  res.json({ rider });
+}
+
+/** @param {import('express').Request} req @param {import('express').Response} res */
 export async function downloadDocument(req, res, next) {
-  const path = await riderService.getRiderDocumentPath(
-    req.user.id,
-    req.params.id,
-    req.params.docType,
-    req.user.role
-  );
+  const path = await riderService.getRiderDocumentPath(req.user.id, req.params.id, req.user.role);
   const { streamStoredFile } = await import('../lib/uploads.js');
   streamStoredFile(path, res, next);
 }

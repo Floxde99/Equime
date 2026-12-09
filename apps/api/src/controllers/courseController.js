@@ -73,7 +73,7 @@ export async function enroll(req, res) {
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
 export async function listEnrollments(req, res) {
-  const enrollments = await courseService.listEnrollments(req.params.id);
+  const enrollments = await courseService.listEnrollments(req.params.id, req.user);
   res.json({ enrollments });
 }
 
@@ -90,7 +90,7 @@ export async function updateAttendance(req, res) {
 
 /** @param {import('express').Request} req @param {import('express').Response} res */
 export async function assignHorses(req, res) {
-  const result = await courseService.assignHorses(req.params.id);
+  const result = await courseService.assignHorses(req.params.id, req.user);
   res.json(result);
 }
 
@@ -98,7 +98,8 @@ export async function assignHorses(req, res) {
 export async function listHorseOptions(req, res) {
   const options = await courseService.getHorseOverrideOptions(
     req.params.id,
-    req.params.enrollmentId
+    req.params.enrollmentId,
+    req.user
   );
   res.json({ options });
 }
@@ -108,7 +109,8 @@ export async function overrideHorse(req, res) {
   const enrollment = await courseService.overrideHorse(
     req.params.id,
     req.params.enrollmentId,
-    req.body.horseId
+    req.body.horseId,
+    req.user
   );
   res.json({ enrollment });
 }
