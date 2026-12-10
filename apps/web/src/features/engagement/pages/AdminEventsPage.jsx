@@ -31,7 +31,7 @@ import {
 } from '@/features/engagement/api.js';
 import { toClubDatetimeLocalValue, withClubDatetimes } from '@/lib/formValues.js';
 import { invalidateHorseWork } from '@/lib/horseWorkQueries.js';
-import { formatEuroCents } from '@/lib/money.js';
+import { formatEuroCents, parseEuroInput } from '@/lib/money.js';
 
 const EVENT_TYPE_OPTIONS = EVENT_TYPE_VALUES.map((value) => ({
   value,
@@ -64,7 +64,7 @@ function eventToForm(event) {
     instructorId: event.instructorId ?? '',
     spaceId: event.spaceId ?? '',
     capacity: event.capacity,
-    priceCents: event.priceCents,
+    priceCents: (event.priceCents / 100).toFixed(2),
     location: event.location ?? '',
   };
 }
@@ -81,9 +81,10 @@ export function AdminEventsPage() {
     defaultValues: { reference: '', occurredOn: '', confirmed: false },
   });
   const eventForm = useForm({
-    resolver: zodResolver(
-      withClubDatetimes(createEventSchema, ['startAt', 'endAt'], editingEvent ?? undefined)
-    ),
+    resolver: (values, context, options) =>
+      zodResolver(
+        withClubDatetimes(createEventSchema, ['startAt', 'endAt'], editingEvent ?? undefined)
+      )({ ...values, priceCents: parseEuroInput(values.priceCents) }, context, options),
     defaultValues: initialForm,
   });
   const workPeriods = useFieldArray({ control: eventForm.control, name: 'dailyWorkPeriods' });
@@ -346,14 +347,13 @@ export function AdminEventsPage() {
             </Button>
           </fieldset>
           <Field
-            label="Prix (centimes)"
+            label="Prix (€)"
             htmlFor="event-price"
             error={eventForm.formState.errors.priceCents?.message}
           >
             <Input
               id="event-price"
-              type="number"
-              min="0"
+              inputMode="decimal"
               invalid={!!eventForm.formState.errors.priceCents}
               {...eventForm.register('priceCents')}
             />

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatEuroCents, formatEventPrice } from './money.js';
+import { formatEuroCents, formatEventPrice, parseEuroInput } from './money.js';
+
+it('convertit la saisie en euros sans arrondir les fractions de centime', () => {
+  expect(parseEuroInput('12,34')).toBe(1234);
+  expect(parseEuroInput('12.3')).toBe(1230);
+  expect(parseEuroInput('0')).toBe(0);
+  expect(parseEuroInput('1,001')).toBeNaN();
+  expect(parseEuroInput('')).toBeNaN();
+});
 
 describe('formatEuroCents', () => {
   it('formate un montant en euros (fr-FR)', () => {

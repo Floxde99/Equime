@@ -1601,13 +1601,13 @@ test('publier, reprendre et republier le calendrier conserve les tarifs et dates
   await expect(page.getByLabel('Formule du cavalier')).toBeVisible();
   await page.getByLabel('Formule du cavalier').selectOption(fixture.plan.id);
   await page.getByLabel('Durée d’engagement').selectOption('0');
-  await page.getByLabel('Prix total par cavalier (centimes)').fill('95000');
+  await page.getByLabel('Prix total par cavalier (€)').fill('950');
   await page.getByLabel('Séances prévues pour cet engagement').fill('32');
   await page.getByRole('button', { name: 'Enregistrer le tarif', exact: true }).click();
   await expect(page.getByText(/950,00.*par cavalier, 32 séance/)).toBeVisible();
   const confirmation = page.getByRole('checkbox', { name: /J’ai vérifié les trois trimestres/ });
   await expect(confirmation).toBeEnabled();
-  await page.getByLabel('Prix total par cavalier (centimes)').fill('100000');
+  await page.getByLabel('Prix total par cavalier (€)').fill('1000');
   await expect(confirmation).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Publier la saison' })).toBeDisabled();
   await page.getByRole('button', { name: 'Enregistrer le tarif', exact: true }).click();
@@ -1635,12 +1635,12 @@ test('publier, reprendre et republier le calendrier conserve les tarifs et dates
   await page.getByLabel('Saison à configurer').selectOption(stored.id);
   await expect(page.getByText(/Calendrier et tarifs publiés/)).toBeVisible();
   await page.getByRole('button', { name: 'Reprendre la configuration', exact: true }).click();
-  await expect(page.getByLabel('Prix total par cavalier (centimes)')).toBeVisible();
+  await expect(page.getByLabel('Prix total par cavalier (€)')).toBeVisible();
   expect(
     (await prisma.schoolSeason.findUniqueOrThrow({ where: { id: stored.id } })).publishedAt
   ).toBeNull();
   await page.getByLabel('Formule du cavalier').selectOption(fixture.plan.id);
-  await page.getByLabel('Prix total par cavalier (centimes)').fill('99900');
+  await page.getByLabel('Prix total par cavalier (€)').fill('999');
   await page.getByLabel('Séances prévues pour cet engagement').fill('32');
   await page.getByRole('button', { name: 'Enregistrer le tarif', exact: true }).click();
   await confirmation.check();
@@ -2173,12 +2173,12 @@ test('la vitrine affiche les forfaits publiés et l’admin crée une facture po
   const firstItem = page.getByRole('group', { name: 'Prestation 1', exact: true });
   await firstItem.getByLabel('Libellé', { exact: true }).fill('Location de matériel');
   await firstItem.getByLabel('Quantité', { exact: true }).fill('2');
-  await firstItem.getByLabel('Prix unitaire TTC (centimes)', { exact: true }).fill('1200');
+  await firstItem.getByLabel('Prix unitaire TTC (€)', { exact: true }).fill('12,34');
   await page.getByRole('button', { name: 'Ajouter une prestation', exact: true }).click();
   const secondItem = page.getByRole('group', { name: 'Prestation 2', exact: true });
   await secondItem.getByLabel('Libellé', { exact: true }).fill('Prestation ponctuelle');
-  await secondItem.getByLabel('Prix unitaire TTC (centimes)', { exact: true }).fill('300');
-  await expect(page.getByText('Total TTC : 27,00', { exact: false })).toBeVisible();
+  await secondItem.getByLabel('Prix unitaire TTC (€)', { exact: true }).fill('3');
+  await expect(page.getByText('Total TTC : 27,68', { exact: false })).toBeVisible();
   const responsePromise = page.waitForResponse(
     (response) =>
       response.url().endsWith('/api/v1/admin/invoices') && response.request().method() === 'POST'
@@ -2187,7 +2187,7 @@ test('la vitrine affiche les forfaits publiés et l’admin crée une facture po
   const response = await responsePromise;
   expect(response.status()).toBe(201);
   const result = await response.json();
-  expect(result.invoice.totalCents).toBe(2700);
+  expect(result.invoice.totalCents).toBe(2768);
   await expect(page.getByText('Brouillon créé.', { exact: false })).toBeVisible();
   const row = page.getByRole('listitem').filter({ hasText: result.invoice.number });
   await row
@@ -2205,6 +2205,9 @@ test('la vitrine affiche les forfaits publiés et l’admin crée une facture po
   expect(persisted.status).toBe('draft');
   expect(persisted.installments).toHaveLength(0);
   expect(persisted.items).toHaveLength(2);
+  expect(persisted.items.find((item) => item.label === 'Location de matériel')?.unitCents).toBe(
+    1234
+  );
   expect(persisted.items.every((item) => item.riderContractId === null)).toBe(true);
 
   const dialog = page.getByRole('dialog');

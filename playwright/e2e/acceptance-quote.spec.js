@@ -75,7 +75,7 @@ test('le secrétariat modifie le tarif pendant que Lina garde son devis ouvert',
     await admin.getByLabel('Saison à configurer').selectOption(season.id);
     await admin.getByRole('button', { name: 'Reprendre la configuration' }).click();
     await admin.getByLabel('Formule du cavalier').selectOption(offer.plan.id);
-    await admin.getByLabel('Prix total par cavalier (centimes)').fill('65000');
+    await admin.getByLabel('Prix total par cavalier (€)').fill('650');
     await admin.getByLabel('Séances prévues pour cet engagement').fill('32');
     await admin.getByRole('button', { name: 'Enregistrer le tarif' }).click();
     await expect(admin.getByRole('status').filter({ hasText: 'Tarif enregistré' })).toBeVisible();

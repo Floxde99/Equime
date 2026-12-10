@@ -26,7 +26,9 @@ import {
   updateSchoolSeason,
   unpublishSchoolSeason,
 } from '@/features/billing/api.js';
-import { formatEuroCents } from '@/lib/money.js';
+import { formatEuroCents, parseEuroInput } from '@/lib/money.js';
+
+const resolveOffer = zodResolver(seasonOfferBodySchema);
 
 const periodName = (period) => (period === 0 ? 'Engagement annuel' : `Trimestre ${period}`);
 
@@ -118,7 +120,8 @@ function SeasonEditor({ season, plans, onSaved }) {
   const closures = useFieldArray({ control: form.control, name: 'closures' });
   const schedules = useFieldArray({ control: form.control, name: 'paymentSchedules' });
   const offerForm = useForm({
-    resolver: zodResolver(seasonOfferBodySchema),
+    resolver: (values, context, options) =>
+      resolveOffer({ ...values, priceCents: parseEuroInput(values.priceCents) }, context, options),
     defaultValues: {
       planId: plans.find((plan) => plan.active)?.id ?? '',
       period: 0,
@@ -144,7 +147,7 @@ function SeasonEditor({ season, plans, onSaved }) {
       offerForm.reset({
         planId: offer.planId,
         period: offer.period,
-        priceCents: offer.priceCents,
+        priceCents: (offer.priceCents / 100).toFixed(2),
         sessionCount: offer.sessionCount,
       });
       qc.invalidateQueries({ queryKey: ['admin-school-seasons'] });
@@ -497,11 +500,15 @@ function SeasonEditor({ season, plans, onSaved }) {
                   />
                 </Field>
                 <Field
-                  label="Prix total par cavalier (centimes)"
+                  label="Prix total par cavalier (€)"
                   htmlFor="offer-price"
                   error={offerForm.formState.errors.priceCents?.message}
                 >
-                  <Input type="number" min="0" step="1" {...offerForm.register('priceCents')} />
+                  <Input
+                    id="offer-price"
+                    inputMode="decimal"
+                    {...offerForm.register('priceCents')}
+                  />
                 </Field>
                 <Field
                   label="Séances prévues pour cet engagement"

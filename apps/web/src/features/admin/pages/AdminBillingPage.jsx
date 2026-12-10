@@ -39,6 +39,7 @@ import { FinancialMovementExportCard } from '@/features/billing/components/Finan
 import { InvoiceDetailDialog } from '@/features/billing/components/InvoiceDetailDialog.jsx';
 import { InvoiceHistory } from '@/features/billing/components/InvoiceHistory.jsx';
 import { blankToUndefined } from '@/lib/formValues.js';
+import { parseEuroInput } from '@/lib/money.js';
 
 const currency = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
 const STATUS_VARIANT = {
@@ -66,6 +67,8 @@ const INVOICE_DEFAULTS = {
   items: [{ label: '', quantity: 1, unitCents: 0 }],
 };
 
+const resolveInvoice = zodResolver(createInvoiceSchema);
+
 export function AdminBillingPage() {
   const qc = useQueryClient();
   const [openInvoiceId, setOpenInvoiceId] = useState(null);
@@ -78,13 +81,24 @@ export function AdminBillingPage() {
     defaultValues: RULE_DEFAULTS,
   });
   const invoiceForm = useForm({
-    resolver: zodResolver(createInvoiceSchema),
+    resolver: (values, context, options) =>
+      resolveInvoice(
+        {
+          ...values,
+          items: values.items.map((item) => ({
+            ...item,
+            unitCents: parseEuroInput(item.unitCents),
+          })),
+        },
+        context,
+        options
+      ),
     defaultValues: INVOICE_DEFAULTS,
   });
   const invoiceItems = useFieldArray({ control: invoiceForm.control, name: 'items' });
   const itemsValues = useWatch({ control: invoiceForm.control, name: 'items' }) ?? [];
   const invoiceTotal = itemsValues.reduce(
-    (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitCents) || 0),
+    (sum, item) => sum + (Number(item.quantity) || 0) * (parseEuroInput(item.unitCents) || 0),
     0
   );
   const membersQuery = useQuery({ queryKey: ['members'], queryFn: fetchMembers });
@@ -322,14 +336,13 @@ export function AdminBillingPage() {
                   />
                 </Field>
                 <Field
-                  label="Prix unitaire TTC (centimes)"
+                  label="Prix unitaire TTC (€)"
                   htmlFor={'invoice-unit-' + index}
                   error={invoiceForm.formState.errors.items?.[index]?.unitCents?.message}
                 >
                   <Input
                     id={'invoice-unit-' + index}
-                    type="number"
-                    min="0"
+                    inputMode="decimal"
                     {...invoiceForm.register('items.' + index + '.unitCents')}
                   />
                 </Field>
