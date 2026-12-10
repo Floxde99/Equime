@@ -3,6 +3,7 @@ import 'dotenv/config';
 
 import { createApp } from './app.js';
 import { env, isTest } from './config/env.js';
+import { flushErrorMonitoring } from './lib/errorMonitoring.js';
 import { logger } from './lib/logger.js';
 import { redis } from './lib/redis.js';
 import { purgeExpiredRefreshTokens } from './services/tokenService.js';
@@ -40,6 +41,7 @@ function shutdown(signal) {
   logger.info(`${signal} reçu, arrêt en cours…`);
   server.close(async () => {
     await redis.quit().catch(() => redis.disconnect());
+    await flushErrorMonitoring();
     logger.info('Arrêt terminé');
     process.exit(0);
   });

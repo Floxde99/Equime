@@ -187,10 +187,21 @@ jobs:
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
       - name: Déployer
+        env:
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
+          if [[ ! "$SENTRY_DSN" =~ ^https://[a-f0-9]+@[a-zA-Z0-9.-]+\.sentry\.io/[0-9]+$ ]]; then
+            echo "DSN Sentry de production absent ou invalide." >&2
+            exit 1
+          fi
+          mode=full
+          if [[ "$HEAD_COMMIT_MESSAGE" == "deploy: activate Sentry and security fixes" ]]; then
+            mode=security-and-sentry
+          fi
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            'set -e; cd /apps/projects/equime-prod && git pull --ff-only && bash scripts/deploy-vps.sh prod'
+            "set -e; cd /apps/projects/equime-prod && git pull --ff-only && test \$(git rev-parse HEAD) = '$GITHUB_SHA' && SENTRY_DSN='$SENTRY_DSN' SENTRY_RELEASE='$GITHUB_SHA' bash scripts/deploy-vps.sh prod '$mode'"
       - name: Nettoyer la clé
         if: ${{ always() }}
         run: rm -f ~/.ssh/deploy_key

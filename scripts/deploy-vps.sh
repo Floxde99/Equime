@@ -10,7 +10,12 @@
 #
 set -euo pipefail
 
-ENVIRONMENT="${1:?usage: deploy-vps.sh preprod|prod}"
+ENVIRONMENT="${1:?usage: deploy-vps.sh preprod|prod [full|security-and-sentry]}"
+MODE="${2:-full}"
+if [[ "$MODE" != "full" && ( "$MODE" != "security-and-sentry" || "$ENVIRONMENT" != "prod" ) ]]; then
+  echo "Mode de déploiement invalide : $MODE" >&2
+  exit 1
+fi
 
 case "$ENVIRONMENT" in
   preprod)
@@ -54,10 +59,16 @@ echo "▸ Build des images (images de base rafraîchies)"
 # --pull : sans lui, `node:22-alpine` et `nginx` restent figés sur la version en
 # cache du VPS et les correctifs de sécurité publiés depuis ne sont jamais
 # intégrés (docs/veille-securite.md).
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" build --pull
-
-echo "▸ Démarrage des conteneurs"
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
+compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
+if [[ "$MODE" == "security-and-sentry" ]]; then
+  echo "▸ Reconstruction et redémarrage de l’API et du site web, sans migrations"
+  "${compose[@]}" build --pull api web
+  "${compose[@]}" up -d --no-deps api web
+else
+  "${compose[@]}" build --pull
+  echo "▸ Démarrage des conteneurs"
+  "${compose[@]}" up -d
+fi
 
 # Le service `migrate` joue les migrations Prisma avant que l'API ne démarre
 # (depends_on: service_completed_successfully), il n'y a rien à lancer ici.
@@ -71,7 +82,11 @@ for attempt in $(seq 1 45); do
       exit 1
     fi
     echo "  Front en ligne"
-    docker image prune -f > /dev/null
+    if [[ "$MODE" == "security-and-sentry" ]]; then
+      "${compose[@]}" exec -T api node apps/api/src/lib/errorMonitoringSmoke.js
+    else
+      docker image prune -f > /dev/null
+    fi
     echo "▸ Déploiement $ENVIRONMENT terminé"
     exit 0
   fi
