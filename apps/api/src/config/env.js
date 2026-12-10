@@ -19,6 +19,9 @@ export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(3000),
+    SENTRY_DSN: optionalText(),
+    SENTRY_ENVIRONMENT: z.enum(['preproduction', 'production']).default('production'),
+    SENTRY_RELEASE: optionalText(),
     LOG_LEVEL: z
       .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'])
       .default('info'),

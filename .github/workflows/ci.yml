@@ -191,11 +191,15 @@ jobs:
       - name: Déployer
         env:
           DEPLOY_SHA: ${{ github.sha }}
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+          SENTRY_SMOKE: ${{ vars.SENTRY_SMOKE }}
         run: |
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ -z "$SENTRY_DSN" || "$SENTRY_DSN" =~ ^https://[a-f0-9]+@[a-zA-Z0-9.-]+\.sentry\.io/[0-9]+$ ]] || exit 1
+          [[ -z "$SENTRY_SMOKE" || "$SENTRY_SMOKE" == '1' ]] || exit 1
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            "bash -s -- preprod '$DEPLOY_SHA' /apps/projects/equime-preprod" < scripts/prepare-deployment.sh
+            "SENTRY_DSN='$SENTRY_DSN' SENTRY_SMOKE='$SENTRY_SMOKE' bash -s -- preprod '$DEPLOY_SHA' /apps/projects/equime-preprod" < scripts/prepare-deployment.sh
       - name: Nettoyer la clé
         if: ${{ always() }}
         run: rm -f ~/.ssh/deploy_key
@@ -226,11 +230,13 @@ jobs:
       - name: Déployer
         env:
           DEPLOY_SHA: ${{ github.sha }}
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
         run: |
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ -z "$SENTRY_DSN" || "$SENTRY_DSN" =~ ^https://[a-f0-9]+@[a-zA-Z0-9.-]+\.sentry\.io/[0-9]+$ ]] || exit 1
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            "bash -s -- prod '$DEPLOY_SHA' /apps/projects/equime-prod" < scripts/prepare-deployment.sh
+            "SENTRY_DSN='$SENTRY_DSN' bash -s -- prod '$DEPLOY_SHA' /apps/projects/equime-prod" < scripts/prepare-deployment.sh
       - name: Nettoyer la clé
         if: ${{ always() }}
         run: rm -f ~/.ssh/deploy_key

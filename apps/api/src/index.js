@@ -3,6 +3,7 @@ import 'dotenv/config';
 
 import { createApp } from './app.js';
 import { env, isTest } from './config/env.js';
+import { flushErrorMonitoring } from './lib/errorMonitoring.js';
 import { logger } from './lib/logger.js';
 import { startPollingWorker } from './lib/pollingWorker.js';
 import { prisma } from './lib/prisma.js';
@@ -87,7 +88,7 @@ const shutdown = createShutdown({
   stopJobs: async () => {
     clearInterval(purgeTimer);
     await Promise.all([reassignmentWorker?.stop(), billingEmailWorker?.stop()]);
-    return Promise.allSettled([...backgroundJobs]).then((results) => {
+    return Promise.allSettled([...backgroundJobs, flushErrorMonitoring()]).then((results) => {
       if (results.some((result) => result.status === 'rejected'))
         throw new Error('Une tâche de fond ne s’est pas terminée normalement');
     });

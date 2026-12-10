@@ -1,6 +1,7 @@
 // @ts-check
 import { isDev } from '../config/env.js';
 import { AppError } from '../lib/appError.js';
+import { reportUnexpectedApiError } from '../lib/errorMonitoring.js';
 import { logger } from '../lib/logger.js';
 
 /**
@@ -33,6 +34,7 @@ export function errorHandler(err, req, res, next) {
   }
 
   logger.error({ err, path: req.path }, 'Erreur non gérée');
+  reportUnexpectedApiError(err);
   return res.status(500).json({
     error: {
       code: 'INTERNAL_ERROR',

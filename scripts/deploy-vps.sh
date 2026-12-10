@@ -48,6 +48,8 @@ if [ "$ENVIRONMENT" = preprod ]; then
   bash scripts/provision-preprod-db.sh
 fi
 
+if [ -z "${SENTRY_DSN:-}" ]; then unset SENTRY_DSN; fi
+export SENTRY_RELEASE="$EXPECTED_SHA"
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet
 
 echo "▸ Déploiement $ENVIRONMENT — $(git rev-parse --short HEAD) ($(git log -1 --format=%s))"
@@ -82,6 +84,9 @@ for attempt in $(seq 1 45); do
   if curl -fsS --max-time 5 -o /dev/null "$HEALTH_URL" 2>&1 &&
     curl -fsS --max-time 5 -o /dev/null "$WEB_URL" 2>&1; then
     echo "  API et front en ligne après ${attempt} tentative(s)"
+    if [ "$ENVIRONMENT" = preprod ] && [ "${SENTRY_SMOKE:-}" = 1 ]; then
+      docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T api node apps/api/src/lib/errorMonitoringSmoke.js
+    fi
     docker image prune -f > /dev/null
     echo "▸ Déploiement $ENVIRONMENT terminé"
     exit 0
