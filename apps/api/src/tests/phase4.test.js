@@ -124,13 +124,14 @@ async function createCourseSetup() {
   const space = await prisma.space.create({
     data: { name: 'Manège phase4', type: 'indoor', capacity: 12 },
   });
+  const startAt = new Date(Date.now() + 7 * 86400000);
   const course = await prisma.course.create({
     data: {
       title: 'Cours phase 4',
       instructorId,
       spaceId: space.id,
-      startAt: new Date('2026-10-01T09:00:00.000Z'),
-      endAt: new Date('2026-10-01T10:00:00.000Z'),
+      startAt,
+      endAt: new Date(startAt.getTime() + 3600000),
       capacity: 8,
       minLevel: 'galop_1',
       maxLevel: 'galop_4',
@@ -249,7 +250,7 @@ describe('EPIC 5 — attribution des chevaux', () => {
         courseId: course.id,
         riderId: rider.id,
         horseId: horseA.id,
-        horseAssignedAt: new Date('2026-10-01T08:00:00.000Z'),
+        horseAssignedAt: new Date(course.startAt.getTime() - 3600000),
       },
     });
 

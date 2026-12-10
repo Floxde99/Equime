@@ -277,14 +277,18 @@ describe('Phase 5 — notifications & préférences', () => {
   });
 });
 
+function eventDates(daysFromNow, durationHours) {
+  const startAt = new Date(Date.now() + daysFromNow * 86400000);
+  return { startAt, endAt: new Date(startAt.getTime() + durationHours * 3600000) };
+}
+
 describe('Phase 5 — événements', () => {
   it('publie les événements à venir et permet une inscription client avec notification', async () => {
     const pastEvent = await prisma.event.create({
       data: {
         title: 'Stage passé',
         type: 'stage',
-        startAt: new Date('2026-01-10T09:00:00.000Z'),
-        endAt: new Date('2026-01-10T17:00:00.000Z'),
+        ...eventDates(-7, 8),
         capacity: 8,
       },
     });
@@ -293,8 +297,7 @@ describe('Phase 5 — événements', () => {
         title: 'Stage été',
         description: 'Préparation Galop 4',
         type: 'stage',
-        startAt: new Date('2026-10-10T09:00:00.000Z'),
-        endAt: new Date('2026-10-10T17:00:00.000Z'),
+        ...eventDates(7, 8),
         capacity: 2,
         priceCents: 3500,
         location: 'Grand manège',
@@ -329,8 +332,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Concours interne',
         type: 'competition_internal',
-        startAt: new Date('2026-11-15T08:00:00.000Z'),
-        endAt: new Date('2026-11-15T18:00:00.000Z'),
+        ...eventDates(7, 10),
         capacity: 1,
       },
     });
@@ -363,8 +365,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Dernière place',
         type: 'stage',
-        startAt: new Date('2026-11-20T08:00:00.000Z'),
-        endAt: new Date('2026-11-20T18:00:00.000Z'),
+        ...eventDates(7, 10),
         capacity: 1,
       },
     });
@@ -395,8 +396,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage documents',
         type: 'stage',
-        startAt: new Date('2026-12-01T09:00:00.000Z'),
-        endAt: new Date('2026-12-01T17:00:00.000Z'),
+        ...eventDates(7, 8),
         capacity: 4,
       },
     });
@@ -425,8 +425,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage Galop 4',
         type: 'stage',
-        startAt: new Date('2026-10-20T09:00:00.000Z'),
-        endAt: new Date('2026-10-20T17:00:00.000Z'),
+        ...eventDates(7, 8),
         capacity: 8,
         priceCents: 4500,
       },
@@ -470,8 +469,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Porte ouverte',
         type: 'stage',
-        startAt: new Date('2026-11-02T09:00:00.000Z'),
-        endAt: new Date('2026-11-02T12:00:00.000Z'),
+        ...eventDates(7, 3),
         capacity: 20,
         priceCents: 0,
       },
@@ -492,8 +490,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage idempotent',
         type: 'stage',
-        startAt: new Date('2026-12-10T09:00:00.000Z'),
-        endAt: new Date('2026-12-10T12:00:00.000Z'),
+        ...eventDates(7, 3),
         capacity: 4,
         priceCents: 2000,
       },
@@ -541,8 +538,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage charge',
         type: 'stage',
-        startAt: new Date('2026-10-12T09:00:00.000Z'),
-        endAt: new Date('2026-10-12T11:00:00.000Z'),
+        ...eventDates(7, 2),
         capacity: 4,
       },
     });
@@ -589,8 +585,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage saturé',
         type: 'stage',
-        startAt: new Date('2026-10-13T09:00:00.000Z'),
-        endAt: new Date('2026-10-13T11:00:00.000Z'),
+        ...eventDates(7, 2),
         capacity: 4,
       },
     });
@@ -635,8 +630,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage override',
         type: 'stage',
-        startAt: new Date('2026-10-14T09:00:00.000Z'),
-        endAt: new Date('2026-10-14T12:00:00.000Z'),
+        ...eventDates(7, 3),
         capacity: 4,
       },
     });
@@ -691,8 +685,7 @@ describe('Phase 5 — événements', () => {
       data: {
         title: 'Stage batch',
         type: 'stage',
-        startAt: new Date('2026-10-15T09:00:00.000Z'),
-        endAt: new Date('2026-10-15T10:00:00.000Z'),
+        ...eventDates(7, 1),
         capacity: 4,
       },
     });
